@@ -130,3 +130,30 @@ def test_uploads_reject_broken_files(fresh_db):
         notes.add_upload("bad.pdf", b"not a pdf at all")
     with pytest.raises(ValueError, match="Word"):
         notes.add_upload("bad.docx", b"not a zip")
+
+
+def test_site_links_become_the_orb_graph(site, fresh_db):
+    base, _ = site
+    webdata.crawl(base, delay=0, log=lambda *_: None)
+    webdata.save_links(base + "/about/", [base + "/", base + "/about/"])   # a link to itself is dropped
+    notes.sync_from_pages()
+    links = db.query("SELECT from_url, to_url FROM page_links ORDER BY from_url")
+    assert {(l["from_url"], l["to_url"]) for l in links} == {
+        (base + "/contact/", base + "/about/"), (base + "/about/", base + "/")}
+    g = notes.public_graph()
+    ids = {n["label"]: n["id"] for n in g["nodes"]}
+    assert {(l["source"], l["target"]) for l in g["links"]} == {
+        tuple(sorted((ids["Contact"], ids["About Dr Rao"]))), tuple(sorted((ids["About Dr Rao"], ids["Demo Clinic"])))}
+    assert all(set(n) == {"id", "label", "group"} for n in g["nodes"])   # no note text in the graph
+
+
+def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
+    urls = [f"https://x.test/p{i}/" for i in range(8)]
+    for u in urls:
+        notes.add_note(u, "Source: " + u, "page", u)
+    for u in urls[1:]:
+        webdata.save_links(u, [urls[7]] + ([urls[0]] if u == urls[1] else []))
+    webdata.save_links(urls[0], [urls[7]])
+    g = notes.public_graph()
+    hub = {l["source"] for l in g["links"] if l["target"] == 8} | {l["target"] for l in g["links"] if l["source"] == 8}
+    assert len(hub) == 1   # only the home page keeps its line to a page every page links to

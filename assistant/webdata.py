@@ -114,6 +114,7 @@ class PageParser(HTMLParser):
         self.title = ""
         self.h1 = ""
         self.links = []
+        self.content_links = []   # links outside nav/header/footer: the page's own "wikilinks"
         self.all_parts, self.main_parts = [], []
         self._skip = 0
         self._main = 0
@@ -123,6 +124,8 @@ class PageParser(HTMLParser):
         a = dict(attrs)
         if tag == "a" and a.get("href"):
             self.links.append(urllib.parse.urljoin(self.base, a["href"]))
+            if not self._skip:
+                self.content_links.append(self.links[-1])
         if tag in self.SKIP:
             self._skip += 1
         if tag in ("main", "article"):
@@ -184,6 +187,12 @@ def clean_text(s):
 
 
 def parse_page(html, url):
+    title, text, links, _ = parse_page_full(html, url)
+    return title, text, links
+
+
+def parse_page_full(html, url):
+    """(title, text, all links, content links)."""
     p = PageParser(url)
     try:
         p.feed(html)
@@ -191,7 +200,7 @@ def parse_page(html, url):
     except Exception:
         pass
     title = re.sub(r"\s+", " ", p.h1 or p.title).strip() or url
-    return title[:200], p.text(), p.links
+    return title[:200], p.text(), p.links, p.content_links
 
 
 # ---------------------------------------------------------------- discovering pages
@@ -259,8 +268,9 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY):
             final, ctype, data = fetch(url)
             if "html" not in ctype.lower() or not same_site(final, host):
                 continue
-            title, text, links = parse_page(decode(data, ctype), final)
+            title, text, links, content_links = parse_page_full(decode(data, ctype), final)
             changed = save_page(url, title, text, "ok", "")
+            save_links(url, [normalize(l) for l in content_links if same_site(l, host)])
             stats["pages"] += 1
             if changed:
                 stats["changed"].append(url)
@@ -292,6 +302,13 @@ def save_page(url, title, text, status, error):
         "status = excluded.status, error = excluded.error, fetched_at = excluded.fetched_at",
         (url, title, text, status, error, db.now()))
     return status == "ok" and (not old or old["text"] != text or old["title"] != title)
+
+
+def save_links(url, targets):
+    """Replace the page's outgoing same-site links (used to draw the site's graph)."""
+    targets = [t for t in dict.fromkeys(targets) if t != url][:200]
+    db.execute_many([("DELETE FROM page_links WHERE from_url = ?", (url,))]
+                    + [("INSERT OR IGNORE INTO page_links(from_url, to_url) VALUES(?, ?)", (url, t)) for t in targets])
 
 
 if __name__ == "__main__":

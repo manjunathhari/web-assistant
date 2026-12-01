@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS notes (
     updated_at  REAL NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS notes_page_ref ON notes(source_ref) WHERE source = 'page';
+CREATE TABLE IF NOT EXISTS page_links (            -- same-site links found in a page's content
+    from_url  TEXT NOT NULL,
+    to_url    TEXT NOT NULL,
+    PRIMARY KEY (from_url, to_url)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -139,6 +144,15 @@ def execute(sql, args=()):
         cur = c.execute(sql, args)
         c.commit()
         return cur.lastrowid
+
+
+def execute_many(statements):
+    """Run [(sql, args), ...] in one transaction."""
+    with _lock:
+        c = conn()
+        with c:
+            for sql, args in statements:
+                c.execute(sql, args)
 
 
 # ---------------------------------------------------------------- settings

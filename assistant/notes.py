@@ -191,3 +191,65 @@ def export_galaxy(notes_dir=NOTES_DIR):
         full.append(rec)
     build.write_outputs(nodes, build.compute_links(full), full, notes_dir)
     return len(nodes)
+
+
+# ---------------------------------------------------------------- public graph for the orb
+MAX_GRAPH_NODES = 600
+_graph_cache = {"key": None, "graph": None}
+
+
+def public_graph():
+    """Dots and lines for the visitor orb: one dot per note, lines = the site's own links.
+
+    Only page titles are shown (pages are public anyway). Uploaded and owner notes are
+    unlabelled dots, and no note text ever leaves the server."""
+    stamp = db.one("SELECT COUNT(*) n, MAX(updated_at) t FROM notes")
+    key = (stamp["n"], stamp["t"], db.one("SELECT COUNT(*) n FROM page_links")["n"])
+    if _graph_cache["key"] == key:
+        return _graph_cache["graph"]
+    rows = db.query("SELECT id, source, source_ref, title, body FROM notes ORDER BY id LIMIT ?", (MAX_GRAPH_NODES,))
+    by_url = {}
+    for r in rows:
+        if r["source"] == "page":
+            by_url[r["source_ref"].rstrip("/")] = r["id"]
+    edges = set()
+    pairs = [(by_url.get(l["from_url"].rstrip("/")), by_url.get(l["to_url"].rstrip("/")))
+             for l in db.query("SELECT from_url, to_url FROM page_links")]
+    pairs = [(a, b) for a, b in pairs if a and b and a != b]
+
+    # Menus are filtered by the crawler, but some sites repeat links in the content too:
+    # a page linked from most pages is a hub, so only the home page keeps its line to it.
+    n_pages = len(by_url)
+    if n_pages >= 6:
+        inbound = {}
+        for a, b in pairs:
+            inbound.setdefault(b, set()).add(a)
+        hubs = {b for b, srcs in inbound.items() if len(srcs) > 0.6 * n_pages}
+        home = by_url[min(by_url, key=len)]
+        pairs = [(a, b) for a, b in pairs if b not in hubs or a == home]
+    for a, b in pairs:
+        edges.add((min(a, b), max(a, b)))
+
+    # Uploaded files: chain their parts, and link a note to the pages whose title it names.
+    titled = [(r["id"], re.compile(r"(?<!\w)" + re.escape(r["title"].lower()) + r"(?!\w)"))
+              for r in rows if r["source"] == "page" and len(r["title"]) >= 5]
+    prev = {}
+    for r in rows:
+        if r["source"] == "page":
+            continue
+        ref = r["source_ref"] or r["title"]
+        if ref in prev:
+            edges.add((prev[ref], r["id"]))
+        prev[ref] = r["id"]
+        body = r["body"].lower()
+        for pid, pat in titled:
+            if pat.search(body):
+                edges.add((min(pid, r["id"]), max(pid, r["id"])))
+
+    graph = {
+        "nodes": [{"id": r["id"], "label": r["title"][:80] if r["source"] == "page" else "",
+                   "group": "website" if r["source"] == "page" else "files"} for r in rows],
+        "links": [{"source": a, "target": b} for a, b in sorted(edges)],
+    }
+    _graph_cache.update(key=key, graph=graph)
+    return graph
