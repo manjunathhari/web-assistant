@@ -265,3 +265,20 @@ def test_aria_switch_renames_a_default_install_once(fresh_db):
     db.set_settings({"assistant_name": "Assistant"})
     db.apply_aria_once()   # runs only once: the owner's later choice stays
     assert db.get_settings()["assistant_name"] == "Assistant"
+
+
+def test_greeting_is_readable_from_any_site_but_questions_are_not(client):
+    db.set_settings({"site_url": "https://example.com"})
+    r = client.get("/api/config", headers={"Origin": "https://preview.builder.test"})
+    assert r.headers.get("access-control-allow-origin") == "*"
+    r = client.options("/api/ask", headers={"Origin": "https://preview.builder.test"})
+    assert "access-control-allow-origin" not in r.headers
+    r = client.options("/api/ask", headers={"Origin": "https://example.com"})
+    assert r.headers.get("access-control-allow-origin") == "https://example.com"
+
+
+def test_voice_log_records_event_names(client, capsys):
+    r = client.post("/api/voice-log", json={"events": "open sr=true sr-start@1.0 <script>", "page": "example.com", "ua": "Chrome"})
+    assert r.json() == {"ok": True}
+    out = capsys.readouterr().out
+    assert "voice example.com | open sr=true sr-start@1.0 script" in out
