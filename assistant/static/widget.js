@@ -527,7 +527,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     else { setState("idle"); listen(); setState("listening", "Waiting… go ahead."); }
   }
 
-  var recogLive = false, quietRestarts = 0;
+  var recogLive = false, quietRestarts = 0, silentRounds = 0;
   function listen(interruptOnly, isRestart) {
     if (!SR || !open) return;
     if (!isRestart) quietRestarts = 0;
@@ -555,6 +555,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var t = e.results[i][0].transcript.trim(), word = t.toLowerCase().replace(/[^a-z ]/g, "").trim();
         if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
         if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
+        if (t) silentRounds = 0;
         if (e.results[i].isFinal && t) { note("sr-final"); buffer = buffer ? buffer + " " + t : t; }
       }
       if (interruptOnly) return;
@@ -573,6 +574,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     r.onstart = function () { note("sr-start" + (interruptOnly ? "-bargein" : "")); if (r === recog) recogLive = true; };
     r.onerror = function (e) {
       note("sr-error:" + e.error);
+      if (e.error === "no-speech" && !interruptOnly && ++silentRounds >= 2) {
+        setState("listening", "I can't hear anything. Check the microphone Chrome is using (the mic icon in the address bar), or type below.");
+      }
       if (e.error === "audio-capture" && !interruptOnly) setState("idle", "No microphone found. You can type your question instead.");
       if (e.error === "network" && !interruptOnly) setState("idle", "Voice needs an internet connection. You can type instead.");
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -590,7 +594,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         else setState("idle", "Tap to speak, or type below.");
       }
     };
-    if (!interruptOnly) setState("listening", "Listening…");
+    if (!interruptOnly && !(isRestart && silentRounds >= 2)) setState("listening", "Listening…");
     var tries = 0;
     (function start() {
       try { r.start(); }
@@ -679,6 +683,15 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     shutUp();
     setState("idle");
   }
+
+  // free the microphone when the tab is hidden, so the tab in front can hear
+  document.addEventListener("visibilitychange", function () {
+    if (!open || !SR || !document.hidden) return;
+    note("tab-hidden");
+    convo++; clearBuffer();
+    try { if (recog) recog.abort(); } catch (e) {}
+    setState("idle", "Tap to speak, or type below.");
+  });
 
   $(".orb").addEventListener("click", function () { open ? closePanel() : openPanel(); });
   $(".x").addEventListener("click", closePanel);
