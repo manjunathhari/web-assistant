@@ -536,6 +536,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   function askQuestion(text) {
+    convo++;                      // a new question: drop older answers and any leftover speech
+    clearBuffer();
+    try { if (recog) recog.abort(); } catch (e) {}
     goFull();
     add("q", text);
     setState("thinking", "Thinking…");

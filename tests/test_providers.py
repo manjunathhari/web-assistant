@@ -139,3 +139,13 @@ def test_missing_keys_say_what_to_do(fresh_db):
                      (brain.ask_gemini, "Gemini"), (brain.ask_vertex, "Google Cloud")]:
         with pytest.raises(brain.BrainError, match=word):
             fn(s, "s", [], "q")
+
+
+def test_long_page_sends_the_matching_passages():
+    from assistant import brain
+    body = "Dr Rao, robotic surgeon.\n" + "\n".join(f"Filler paragraph {i} about the clinic garden." for i in range(400)) \
+        + "\nAwards: Dr Rao won the national surgery award in 2024.\n" + "\n".join(f"More filler {i}." for i in range(200))
+    out = brain.best_passages(body, "Which award did Dr Rao win?")
+    assert len(out) <= brain.NOTE_CHARS + 100
+    assert out.startswith("Dr Rao, robotic surgeon.") and "national surgery award" in out
+    assert brain.best_passages("short note", "anything") == "short note"

@@ -523,6 +523,9 @@ def startup():
         print(f"\n  First start: open /admin and use setup code {code}\n  (also saved in {auth.SETUP_CODE_PATH})\n")
     if os.environ.get("NO_SCHEDULER") != "1":
         updater.start_scheduler()
+        s = db.get_settings()
+        if s["site_url"].strip() and not db.one("SELECT 1 x FROM pages WHERE status = 'ok' LIMIT 1"):
+            updater.start_update("first-start")   # the site was set but never read: read it now
 
 
 def main():

@@ -82,6 +82,33 @@ def find_notes(question, k=TOP_K):
     return [n for _, _, n in scored[:k]]
 
 
+def best_passages(body, question, limit=NOTE_CHARS, size=1200):
+    """A long note (e.g. a one-page website) is cut to the passages that match the question,
+    keeping the opening, so the answer isn't lost past the first few thousand characters."""
+    if len(body) <= limit:
+        return body
+    terms = set(words(question))
+    terms |= {t[:-1] for t in terms if t.endswith("s") and len(t) > 3}
+    paras, chunks, cur = re.split(r"\n\s*\n|\n", body), [], ""
+    for p in paras:
+        if cur and len(cur) + len(p) > size:
+            chunks.append(cur)
+            cur = ""
+        cur = (cur + "\n" + p).strip() if cur else p.strip()
+    if cur:
+        chunks.append(cur)
+    def score(c):
+        low = c.lower()
+        return sum(min(len(re.findall(r"\b" + re.escape(t), low)), 5) for t in terms)
+    keep, used = {0}, len(chunks[0])
+    for i in sorted(range(1, len(chunks)), key=lambda i: -score(chunks[i])):
+        if used + len(chunks[i]) > limit or score(chunks[i]) == 0:
+            continue
+        keep.add(i)
+        used += len(chunks[i])
+    return "\n…\n".join(chunks[i] for i in sorted(keep))
+
+
 def notes_block(found):
     if not found:
         return "(no website notes matched this question)"
@@ -111,6 +138,8 @@ def ask(question, history=None):
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
                    "and the answer format always come first):\n" + extra[:6000])
+    found = [{**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question)}
+             for n in found]
     user = f"<notes>\n{notes_block(found)}\n</notes>\n\nVisitor's question: {question}"
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
