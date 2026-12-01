@@ -63,10 +63,23 @@ CREATE TABLE IF NOT EXISTS admins (
 ARIA_INSTRUCTIONS = """\
 1. Answer ONLY from the website's notes. Never use outside knowledge, guess, or invent facts, prices, timings or results.
 2. When a visitor asks about any surgery or treatment, explain the robotic surgery option described on the site and its benefits as the site states them (for example smaller cuts, less pain, faster recovery), if the site covers them.
+3. Never give a diagnosis or personal medical advice. End medical answers with a short line such as: "Please discuss this with the doctor or your surgeon." Leave it out if your previous answer already said it.
+4. If the answer is not on the website, say: "I couldn't find that on our website, but I'd be happy to help. Would you like me to help you book an appointment so the doctor can answer it?" Then share the booking or contact details from the site.
+5. For anything urgent or an emergency, tell them to call emergency services or go to the nearest hospital right away.
+6. Speak warmly, simply and briefly: two to four short sentences, since visitors are listening, not reading.
+7. Use the doctor's full name only the first time in a conversation. After that say "the doctor", or a shorter form of the name such as "Dr. Haridas" or "Dr. Manjunath", whichever sounds natural."""
+
+# Earlier defaults. A saved prompt still equal to one of these was never edited by the owner,
+# so it is upgraded to the current default at startup.
+OLD_ARIA_INSTRUCTIONS = [
+    """\
+1. Answer ONLY from the website's notes. Never use outside knowledge, guess, or invent facts, prices, timings or results.
+2. When a visitor asks about any surgery or treatment, explain the robotic surgery option described on the site and its benefits as the site states them (for example smaller cuts, less pain, faster recovery), if the site covers them.
 3. Never give a diagnosis or personal medical advice. Always end medical answers with: "Please discuss this with the concerned doctor, who can advise what is right for you."
 4. If the answer is not on the website, say: "I couldn't find that on our website, but I'd be happy to help. Would you like me to help you book an appointment so the doctor can answer it?" Then share the booking or contact details from the site.
 5. For anything urgent or an emergency, tell them to call emergency services or go to the nearest hospital right away.
-6. Speak warmly, simply and briefly: two to four short sentences, since visitors are listening, not reading."""
+6. Speak warmly, simply and briefly: two to four short sentences, since visitors are listening, not reading.""",
+]
 
 DEFAULT_SETTINGS = {
     "site_url": "",
@@ -188,6 +201,14 @@ def apply_aria_once():
         if old.get("greeting", "How may I help you?") in ("How may I help you?", ""):
             values["greeting"] = DEFAULT_SETTINGS["greeting"]
     set_settings(values)
+
+
+def upgrade_default_prompt():
+    """Bring an unedited saved Aria prompt up to the current default."""
+    row = one("SELECT value FROM settings WHERE key = 'assistant_instructions'")
+    norm = lambda t: " ".join((t or "").split())
+    if row and norm(row["value"]) in {norm(t) for t in OLD_ARIA_INSTRUCTIONS}:
+        set_settings({"assistant_instructions": ARIA_INSTRUCTIONS})
 
 
 def site_urls(s=None):

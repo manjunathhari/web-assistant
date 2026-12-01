@@ -12,7 +12,7 @@
    bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
 (function () {
   // How long to wait after the visitor pauses before sending what they said (ms).
-  var FINISH_MS = 900;
+  var FINISH_MS = 800;
   if (window.__webAssistantOrb) return;
   window.__webAssistantOrb = true;
 
@@ -434,8 +434,8 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   /* ------------------------------------------------------------ voice (browser only) */
-  // Prefer a British English female voice; neural "Natural"/"Online" voices sound far less robotic.
-  var FEMALE = /female|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
+  // Prefer an Indian English female voice, then US English; neural "Natural"/"Online" voices sound far less robotic.
+  var FEMALE = /female|heera|neerja|veena|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
   var voice = null;
   function pickVoice() {
     if (!synth) return null;
@@ -443,7 +443,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     if (!all.length) return null;
     function score(v) {
       var lang = (v.lang || "").toLowerCase().replace("_", "-"), sc = 0;
-      if (lang === "en-gb") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
+      if (lang === "en-in") sc += 100; else if (lang === "en-us") sc += 70; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
       if (FEMALE.test(v.name)) sc += 30;
       if (/natural|online|neural|premium|enhanced/i.test(v.name)) sc += 20;
       if (/google/i.test(v.name)) sc += 8;
@@ -465,7 +465,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     var out = [], cur = "";
     parts.forEach(function (p) {
       p = p.trim(); if (!p) return;
-      if ((cur + " " + p).length < 180) cur = cur ? cur + " " + p : p;
+      if ((cur + " " + p).length < 320) cur = cur ? cur + " " + p : p;
       else { if (cur) out.push(cur); cur = p; }
     });
     if (cur) out.push(cur);
@@ -496,9 +496,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     chunks.forEach(function (c) {
       var u = new SpeechSynthesisUtterance(c);
       talking.push(u);
-      u.lang = "en-GB";
+      u.lang = "en-IN";
       try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
-      u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
+      u.rate = 0.9; u.pitch = 1; u.volume = 1;
       u.onstart = function () { note("tts-start"); };
       u.onend = function () { if (--left <= 0) { note("tts-end"); finish(); } };
       u.onerror = function (e) {
@@ -538,7 +538,17 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     else { setState("idle"); listen(); setState("listening", "Waiting… go ahead."); }
   }
 
-  var recogLive = false, quietRestarts = 0, silentRounds = 0;
+  var recogLive = false, quietRestarts = 0, silentRounds = 0, listenSince = 0;
+  var REST_MS = 120000;   // keep listening through about two minutes of silence
+
+  // Background noise comes through as stray sounds ("hmm", "a") or guesses the service itself
+  // doubts. Drop those; real short answers like "yes" or "no" still count.
+  var NOISE = /^(a|ah|uh|um|umm|hm|hmm|mm|mhm|er|erm|oh|the|and|i)$/;
+  function isNoise(t, conf) {
+    var w = t.toLowerCase().replace(/[^a-z0-9 ]/g, "").trim();
+    if (!w || w.length < 2 || NOISE.test(w)) return true;
+    return typeof conf === "number" && conf > 0 && conf < 0.35 && w.split(" ").length < 3;
+  }
 
   /* When recognition hears nothing, measure the microphone directly for two seconds. This tells
      a silent microphone apart from a speech service problem, and which device each one uses
@@ -572,7 +582,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
   function listen(interruptOnly, isRestart) {
     if (!SR || !open) return;
-    if (!isRestart) quietRestarts = 0;
+    if (!isRestart) { quietRestarts = 0; listenSince = Date.now(); }
     var my = convo;
     clearBuffer();
     var old = recog;
@@ -587,7 +597,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       return;
     }
     var r = recog = new SR();
-    r.lang = (voice && voice.lang) || "en-GB";
+    r.lang = (voice && voice.lang) || "en-IN";
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
@@ -598,7 +608,10 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
         if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
         if (t) silentRounds = 0;
-        if (e.results[i].isFinal && t) { note("sr-final"); addFinal(t); }
+        if (e.results[i].isFinal && t) {
+          if (isNoise(t, e.results[i][0].confidence)) { note("sr-dropped"); continue; }
+          note("sr-final"); addFinal(t);
+        }
       }
       if (interruptOnly) return;
       if (buffer || e.results[e.results.length - 1][0].transcript.trim()) {   // more speech: restart the wait
@@ -632,8 +645,8 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       if (r === recog) recogLive = false;
       if (r !== recog || interruptOnly) return;
       if (!buffer && !finishTimer && my === convo && state === "listening") {
-        // the browser stops after some silence: keep listening for about a minute, then rest
-        if (open && quietRestarts++ < 6) listen(false, true);
+        // the browser stops after some silence: keep listening for about two minutes, then rest
+        if (open && Date.now() - listenSince < REST_MS && quietRestarts++ < 30) listen(false, true);
         else setState("idle", "Tap to speak, or type below.");
       }
     };

@@ -537,6 +537,7 @@ def startup():
     db.connect()
     db.encrypt_old_secrets()
     db.apply_aria_once()
+    db.upgrade_default_prompt()
     auth.secret_key()
     code = auth.setup_code()
     if code:

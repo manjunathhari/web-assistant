@@ -239,11 +239,11 @@ def test_owner_instructions_reach_the_model_and_aria_is_default(client, monkeypa
     notes.add_note("Knee", "Robotic knee surgery.", "page", "https://x.test/knee/")
     assert client.get("/api/config").json()["name"] == "Aria"
     r = client.post("/api/ask", json={"question": "Do you treat migraines?"}).json()
-    assert "concerned doctor" in seen["system"] and "robotic surgery" in seen["system"]
+    assert "doctor or your surgeon" in seen["system"] and "robotic surgery" in seen["system"]
     assert r["answer"].count("ppointment") == 1   # no second appointment offer tacked on
     db.set_settings({"assistant_instructions": "Always say hello in Kannada."})
     client.post("/api/ask", json={"question": "Knee?"})
-    assert "Kannada" in seen["system"] and "concerned doctor" not in seen["system"]
+    assert "Kannada" in seen["system"] and "doctor or your surgeon" not in seen["system"]
 
 
 def test_aria_switch_keeps_the_owners_own_name(fresh_db):
@@ -265,6 +265,17 @@ def test_aria_switch_renames_a_default_install_once(fresh_db):
     db.set_settings({"assistant_name": "Assistant"})
     db.apply_aria_once()   # runs only once: the owner's later choice stays
     assert db.get_settings()["assistant_name"] == "Assistant"
+
+
+def test_unedited_old_prompt_is_upgraded_but_an_edited_one_stays(fresh_db):
+    from assistant import db
+    db.set_settings({"assistant_instructions": db.OLD_ARIA_INSTRUCTIONS[0] + "\n"})
+    db.upgrade_default_prompt()
+    new = db.get_settings()["assistant_instructions"]
+    assert new == db.ARIA_INSTRUCTIONS and "concerned doctor" not in new and "doctor or your surgeon" in new
+    db.set_settings({"assistant_instructions": "Speak Kannada. Mention the concerned doctor."})
+    db.upgrade_default_prompt()
+    assert db.get_settings()["assistant_instructions"].startswith("Speak Kannada")
 
 
 def test_greeting_is_readable_from_any_site_but_questions_are_not(client):
