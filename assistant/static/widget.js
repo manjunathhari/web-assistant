@@ -23,7 +23,9 @@
   var MUTED = /[?&]mute=1(&|$)/.test(window.location.search);   // testing: this tab never speaks
   var STOP_WORDS = /^(stop|wait|cancel|hold on|pause|quiet|enough)$/;
   // Listen for "stop"/"wait" while speaking only where the mic won't change the audio (desktop).
-  var BARGE_IN = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
+  // Listening while the orb speaks lets "stop" cut it off, but on some Windows PCs it leaves
+  // Chrome's microphone silent afterwards. Off unless the site asks for it with data-barge-in="1".
+  var BARGE_IN = !!(script && script.getAttribute("data-barge-in") === "1");
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var cfgLoaded = false;
   var cfg = { name: "Assistant", greeting: "How may I help you?", appointment_text: "", appointment_url: "" };
@@ -515,8 +517,17 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   /* Listening. Recognition finalises a phrase at every pause, and people pause mid-sentence,
      so final results are buffered and sent only after FINISH_MS of quiet. "stop" and "wait"
      skip the buffer and act at once. */
-  var buffer = "", finishTimer = null;
-  function clearBuffer() { buffer = ""; if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } }
+  var buffer = "", lastFinal = "", finishTimer = null;
+  function clearBuffer() { buffer = ""; lastFinal = ""; if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } }
+  // Android Chrome marks each growing partial as final ("Need to", "Need to know", ...).
+  // A final that extends the last one replaces it; a repeat or a shorter copy is dropped.
+  function addFinal(t) {
+    var a = lastFinal.toLowerCase(), b = t.toLowerCase();
+    if (lastFinal && b.indexOf(a) === 0) buffer = buffer.slice(0, buffer.length - lastFinal.length) + t;
+    else if (lastFinal && a.indexOf(b) === 0) return;
+    else buffer = buffer ? buffer + " " + t : t;
+    lastFinal = t;
+  }
 
   function interrupt(word) {
     clearBuffer();
@@ -556,7 +567,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
         if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
         if (t) silentRounds = 0;
-        if (e.results[i].isFinal && t) { note("sr-final"); buffer = buffer ? buffer + " " + t : t; }
+        if (e.results[i].isFinal && t) { note("sr-final"); addFinal(t); }
       }
       if (interruptOnly) return;
       if (buffer || e.results[e.results.length - 1][0].transcript.trim()) {   // more speech: restart the wait
