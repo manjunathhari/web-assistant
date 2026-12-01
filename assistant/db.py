@@ -7,7 +7,8 @@ import sqlite3
 import threading
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Where data/, notes/ and viewer/ live. The Windows .exe sets ASSISTANT_HOME to its own folder.
+ROOT = os.environ.get("ASSISTANT_HOME") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB_PATH = os.environ.get("ASSISTANT_DB", os.path.join(ROOT, "data", "assistant.db"))
 
 SCHEMA = """

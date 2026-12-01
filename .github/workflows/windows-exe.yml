@@ -1,0 +1,39 @@
+name: Windows exe
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller pytest httpx
+      - name: Test
+        run: python -m pytest -q tests
+      - name: Build WebAssistant.exe
+        run: pyinstaller --noconfirm assistant.spec
+      - name: Check the exe starts
+        shell: pwsh
+        run: |
+          $env:ASSISTANT_HOME = "$env:RUNNER_TEMP\wa"; $env:ASSISTANT_DB = "$env:RUNNER_TEMP\wa\data\assistant.db"
+          $env:PORT = "4890"; $env:BROWSER = "none"
+          $p = Start-Process dist\WebAssistant.exe -PassThru
+          Start-Sleep 15
+          $r = Invoke-WebRequest http://127.0.0.1:4890/widget.js -UseBasicParsing
+          Stop-Process $p.Id
+          if ($r.StatusCode -ne 200) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WebAssistant-windows
+          path: dist/WebAssistant.exe
+          retention-days: 30

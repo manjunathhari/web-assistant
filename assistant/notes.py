@@ -167,6 +167,10 @@ def export_galaxy(notes_dir=NOTES_DIR):
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
     import build   # Knowledge Galaxy indexer
+    build.GRAPH_JS = os.path.join(ROOT, "viewer", "graph-data.js")   # write next to our data, even in the .exe
+    build.NOTES_JSON = os.path.join(ROOT, "data", "notes.json")
+    build.META_JSON = os.path.join(ROOT, "data", "meta.json")
+    build.ROOT = ROOT
     paths = build.find_notes(notes_dir)
     nodes, full = [], []
     for i, path in enumerate(paths):
