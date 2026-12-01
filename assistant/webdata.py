@@ -1,0 +1,266 @@
+"""webdata.py: read every page of a website into the pages table.
+
+    python -m assistant.webdata https://example.com      (one-off run from the command line)
+
+How it finds pages:
+  1. Sitemaps (robots.txt "Sitemap:" lines, /sitemap.xml, /sitemap_index.xml, /wp-sitemap.xml),
+     following sitemap indexes. WordPress sites (Yoast etc.) always have one.
+  2. If there is no sitemap, it follows links from the home page, same site only.
+It respects robots.txt, stays on the same host, and only reads HTML pages.
+Standard library only.
+"""
+import gzip
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import urllib.robotparser
+import xml.etree.ElementTree as ET
+from collections import deque
+from html.parser import HTMLParser
+
+from . import db
+
+USER_AGENT = "WebAssistantBot/0.1 (+site notes for the site's own assistant)"
+TIMEOUT = 15
+MAX_BYTES = 3_000_000
+POLITE_DELAY = 0.3        # seconds between page requests
+SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|svg|ico|pdf|zip|rar|mp4|mp3|wav|avi|mov|docx?|xlsx?|pptx?|css|js|json|xml|woff2?|ttf)$", re.I)
+SITEMAP_PATHS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
+
+
+# ---------------------------------------------------------------- fetching
+def fetch(url):
+    """Return (final_url, content_type, bytes). Raises on HTTP/network errors."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml;q=0.9,*/*;q=0.5"})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+        data = r.read(MAX_BYTES + 1)[:MAX_BYTES]
+        if r.headers.get("Content-Encoding") == "gzip" or url.endswith(".gz"):
+            try:
+                data = gzip.decompress(data)
+            except OSError:
+                pass
+        return r.geturl(), r.headers.get("Content-Type", ""), data
+
+
+def decode(data, content_type=""):
+    m = re.search(r"charset=([\w-]+)", content_type or "", re.I)
+    for enc in ([m.group(1)] if m else []) + ["utf-8", "latin-1"]:
+        try:
+            return data.decode(enc)
+        except (LookupError, UnicodeDecodeError):
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def normalize(url):
+    p = urllib.parse.urlsplit(url)
+    path = p.path or "/"
+    return urllib.parse.urlunsplit((p.scheme.lower(), p.netloc.lower(), path, p.query, ""))
+
+
+def same_site(url, host):
+    h = urllib.parse.urlsplit(url).netloc.lower()
+    return h == host or h == "www." + host or "www." + h == host
+
+
+# ---------------------------------------------------------------- HTML -> text
+class PageParser(HTMLParser):
+    SKIP = {"script", "style", "noscript", "svg", "nav", "header", "footer", "form", "iframe", "template", "button", "select"}
+    BLOCK = {"p", "div", "section", "article", "main", "li", "ul", "ol", "br", "tr", "table", "blockquote",
+             "h1", "h2", "h3", "h4", "h5", "h6", "dd", "dt", "figcaption", "address"}
+
+    def __init__(self, base_url):
+        super().__init__(convert_charrefs=True)
+        self.base = base_url
+        self.title = ""
+        self.h1 = ""
+        self.links = []
+        self.all_parts, self.main_parts = [], []
+        self._skip = 0
+        self._main = 0
+        self._in_title = self._in_h1 = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a" and a.get("href"):
+            self.links.append(urllib.parse.urljoin(self.base, a["href"]))
+        if tag in self.SKIP:
+            self._skip += 1
+        if tag in ("main", "article"):
+            self._main += 1
+        if tag == "title":
+            self._in_title = True
+        if tag == "h1":
+            self._in_h1 = True
+        if tag in self.BLOCK:
+            self._add("\n")
+        if tag in ("h1", "h2", "h3", "h4") and not self._skip:
+            self._add("\n" + "#" * int(tag[1]) + " ")
+
+    def handle_endtag(self, tag):
+        if tag in self.SKIP and self._skip:
+            self._skip -= 1
+        if tag in ("main", "article") and self._main:
+            self._main -= 1
+        if tag == "title":
+            self._in_title = False
+        if tag == "h1":
+            self._in_h1 = False
+        if tag in self.BLOCK:
+            self._add("\n")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+            return
+        if self._skip:
+            return
+        if self._in_h1:
+            self.h1 += data
+        self._add(data)
+
+    def _add(self, s):
+        self.all_parts.append(s)
+        if self._main:
+            self.main_parts.append(s)
+
+    def text(self):
+        main = clean_text("".join(self.main_parts))
+        return main if len(main) > 200 else clean_text("".join(self.all_parts))
+
+
+def clean_text(s):
+    s = re.sub(r"[ \t\r\f\v\xa0]+", " ", s)
+    lines = [ln.strip() for ln in s.split("\n")]
+    out, blank = [], False
+    for ln in lines:
+        if not ln or re.fullmatch(r"#+", ln):
+            if out and not blank:
+                out.append("")
+            blank = True
+            continue
+        out.append(ln)
+        blank = False
+    return "\n".join(out).strip()
+
+
+def parse_page(html, url):
+    p = PageParser(url)
+    try:
+        p.feed(html)
+        p.close()
+    except Exception:
+        pass
+    title = re.sub(r"\s+", " ", p.h1 or p.title).strip() or url
+    return title[:200], p.text(), p.links
+
+
+# ---------------------------------------------------------------- discovering pages
+def sitemap_urls(base, robots_text, log):
+    found, seen = [], set()
+    queue = deque(re.findall(r"(?im)^\s*sitemap:\s*(\S+)", robots_text or ""))
+    queue.extend(urllib.parse.urljoin(base, p) for p in SITEMAP_PATHS)
+    while queue and len(seen) < 200:
+        sm = queue.popleft()
+        if sm in seen:
+            continue
+        seen.add(sm)
+        try:
+            _, _, data = fetch(sm)
+            root = ET.fromstring(data)
+        except Exception:
+            continue
+        tag = root.tag.split("}")[-1]
+        locs = [el.text.strip() for el in root.iter() if el.tag.split("}")[-1] == "loc" and el.text]
+        if tag == "sitemapindex":
+            queue.extend(locs)
+        elif tag == "urlset":
+            log(f"Sitemap {sm}: {len(locs)} pages")
+            found.extend(locs)
+    return list(dict.fromkeys(found))
+
+
+def load_robots(base):
+    rp = urllib.robotparser.RobotFileParser()
+    text = ""
+    try:
+        _, _, data = fetch(urllib.parse.urljoin(base, "/robots.txt"))
+        text = decode(data)
+        rp.parse(text.splitlines())
+    except Exception:
+        rp.parse([])
+    return rp, text
+
+
+# ---------------------------------------------------------------- main crawl
+def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY):
+    """Read the site into the pages table. Returns a summary dict."""
+    site_url = site_url.strip()
+    if not re.match(r"https?://", site_url):
+        site_url = "https://" + site_url
+    base = normalize(site_url)
+    host = urllib.parse.urlsplit(base).netloc.lower().removeprefix("www.")
+    rp, robots_text = load_robots(base)
+    allowed = lambda u: rp.can_fetch(USER_AGENT, u)
+
+    candidates = [normalize(u) for u in sitemap_urls(base, robots_text, log) if same_site(u, host)]
+    use_links = not candidates
+    if use_links:
+        log("No sitemap found, following links from the home page")
+        candidates = [base]
+    queue = deque(dict.fromkeys(candidates))
+    seen = set(queue)
+    stats = {"pages": 0, "errors": 0, "changed": [], "site": base}
+
+    while queue and stats["pages"] < max_pages:
+        url = queue.popleft()
+        if SKIP_EXT.search(urllib.parse.urlsplit(url).path) or not allowed(url):
+            continue
+        try:
+            final, ctype, data = fetch(url)
+            if "html" not in ctype.lower():
+                continue
+            title, text, links = parse_page(decode(data, ctype), final)
+            changed = save_page(url, title, text, "ok", "")
+            stats["pages"] += 1
+            if changed:
+                stats["changed"].append(url)
+            if use_links:
+                for link in links:
+                    link = normalize(link)
+                    if link not in seen and same_site(link, host) and link.startswith(("http://", "https://")):
+                        seen.add(link)
+                        queue.append(link)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            stats["errors"] += 1
+            save_page(url, "", "", "error", str(getattr(e, "reason", e))[:300])
+            log(f"Could not read {url}: {e}")
+        if delay:
+            time.sleep(delay)
+    log(f"Read {stats['pages']} pages ({stats['errors']} errors)")
+    return stats
+
+
+def save_page(url, title, text, status, error):
+    """Upsert one row in the pages table. Returns True if the page's text is new or changed."""
+    old = db.one("SELECT title, text, status FROM pages WHERE url = ?", (url,))
+    if status == "error" and old and old["status"] == "ok":
+        db.execute("UPDATE pages SET error = ?, fetched_at = ? WHERE url = ?", (error, db.now(), url))
+        return False   # keep the last good copy if a page fails once
+    db.execute(
+        "INSERT INTO pages(url, title, text, status, error, fetched_at) VALUES(?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(url) DO UPDATE SET title = excluded.title, text = excluded.text, "
+        "status = excluded.status, error = excluded.error, fetched_at = excluded.fetched_at",
+        (url, title, text, status, error, db.now()))
+    return status == "ok" and (not old or old["text"] != text or old["title"] != title)
+
+
+if __name__ == "__main__":
+    site = sys.argv[1] if len(sys.argv) > 1 else db.get_setting("site_url")
+    if not site:
+        sys.exit("Usage: python -m assistant.webdata https://example.com")
+    s = crawl(site, int(db.get_setting("max_pages") or 300))
+    print(f"Done: {s['pages']} pages, {len(s['changed'])} new or changed, {s['errors']} errors")

@@ -1,0 +1,177 @@
+"""Notes: the assistant's knowledge.
+
+- Every website page in the pages table becomes one note (source = page).
+- Uploaded files become notes too (source = upload), split into parts if long.
+- The owner can add, edit and delete notes. An edited note is never overwritten by an
+  update, and a deleted page note is not recreated (its page is marked excluded).
+- export_galaxy() writes the notes as .md files to notes/ and runs build.py, so the
+  Knowledge Galaxy shows the same knowledge.
+"""
+import io
+import os
+import re
+import shutil
+import sys
+
+from . import db
+
+ROOT = db.ROOT
+NOTES_DIR = os.path.join(ROOT, "notes")
+MIN_PAGE_CHARS = 40        # pages with less text than this don't make a note
+UPLOAD_PART_CHARS = 6000   # long uploads are split into parts of about this size
+UPLOAD_EXTS = {".txt", ".md", ".pdf", ".html", ".htm", ".csv", ".docx"}
+MAX_UPLOAD_BYTES = 20_000_000
+
+
+# ---------------------------------------------------------------- pages -> notes
+def sync_from_pages():
+    """Create or refresh one note per good page. Returns (added, changed)."""
+    added = changed = 0
+    pages = db.query("SELECT url, title, text FROM pages WHERE status = 'ok' AND excluded = 0")
+    for p in pages:
+        if len(p["text"]) < MIN_PAGE_CHARS:
+            continue
+        body = f"Source: {p['url']}\n\n{p['text']}"
+        note = db.one("SELECT id, title, body, edited FROM notes WHERE source = 'page' AND source_ref = ?", (p["url"],))
+        if note is None:
+            db.execute("INSERT INTO notes(source, source_ref, title, body, updated_at) VALUES('page', ?, ?, ?, ?)",
+                       (p["url"], p["title"], body, db.now()))
+            added += 1
+        elif not note["edited"] and (note["body"] != body or note["title"] != p["title"]):
+            db.execute("UPDATE notes SET title = ?, body = ?, updated_at = ? WHERE id = ?",
+                       (p["title"], body, db.now(), note["id"]))
+            changed += 1
+    return added, changed
+
+
+# ---------------------------------------------------------------- owner edits
+def list_notes(search=""):
+    sql = "SELECT id, source, source_ref, title, edited, updated_at, length(body) AS chars FROM notes"
+    args = ()
+    if search:
+        sql += " WHERE title LIKE ? OR body LIKE ? OR source_ref LIKE ?"
+        args = (f"%{search}%",) * 3
+    return db.query(sql + " ORDER BY source, title", args)
+
+
+def get_note(note_id):
+    return db.one("SELECT * FROM notes WHERE id = ?", (note_id,))
+
+
+def add_note(title, body, source="manual", source_ref=""):
+    title = (title or "").strip()[:200] or "Untitled"
+    return db.execute("INSERT INTO notes(source, source_ref, title, body, edited, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+                      (source, source_ref, title, body or "", 1 if source == "manual" else 0, db.now()))
+
+
+def edit_note(note_id, title, body):
+    db.execute("UPDATE notes SET title = ?, body = ?, edited = 1, updated_at = ? WHERE id = ?",
+               ((title or "").strip()[:200] or "Untitled", body or "", db.now(), note_id))
+
+
+def delete_note(note_id):
+    note = get_note(note_id)
+    if not note:
+        return False
+    if note["source"] == "page":
+        db.execute("UPDATE pages SET excluded = 1 WHERE url = ?", (note["source_ref"],))
+    db.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+    return True
+
+
+def restore_page(url):
+    """Undo a delete: let updates make a note for this page again."""
+    db.execute("UPDATE pages SET excluded = 0 WHERE url = ?", (url,))
+    sync_from_pages()
+
+
+# ---------------------------------------------------------------- uploads -> notes
+def file_to_text(name, data):
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in UPLOAD_EXTS:
+        raise ValueError(f"Unsupported file type {ext or '(none)'}. Use: {', '.join(sorted(UPLOAD_EXTS))}")
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            raise ValueError("Reading PDFs needs the pypdf package: pip install pypdf")
+        reader = PdfReader(io.BytesIO(data))
+        return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
+    if ext == ".docx":
+        import zipfile
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        xml = re.sub(r"</w:p>", "\n", xml)
+        return re.sub(r"<[^>]+>", "", xml).strip()
+    text = data.decode("utf-8", "replace")
+    if ext in (".html", ".htm"):
+        from .webdata import parse_page
+        return parse_page(text, "")[1]
+    return text.strip()
+
+
+def split_parts(text, size=UPLOAD_PART_CHARS):
+    paras, parts, cur = re.split(r"\n\s*\n", text), [], ""
+    for p in paras:
+        while len(p) > size:                    # one giant paragraph
+            parts.append((cur + "\n\n" + p[:size]).strip()) if cur else parts.append(p[:size])
+            cur, p = "", p[size:]
+        if len(cur) + len(p) + 2 > size and cur:
+            parts.append(cur.strip())
+            cur = ""
+        cur += ("\n\n" if cur else "") + p
+    if cur.strip():
+        parts.append(cur.strip())
+    return parts
+
+
+def add_upload(name, data):
+    """Turn an uploaded file into one or more notes. Returns the new note ids."""
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError("File is too large (20 MB max)")
+    name = os.path.basename(name or "upload.txt")
+    text = file_to_text(name, data)
+    if len(text) < 5:
+        raise ValueError("No readable text found in that file (scanned PDFs need OCR first)")
+    db.execute("DELETE FROM notes WHERE source = 'upload' AND source_ref = ?", (name,))   # re-upload replaces
+    stem = os.path.splitext(name)[0]
+    parts = split_parts(text)
+    ids = []
+    for i, part in enumerate(parts, 1):
+        title = stem if len(parts) == 1 else f"{stem} (part {i} of {len(parts)})"
+        ids.append(add_note(title, f"Source: uploaded file {name}\n\n{part}", "upload", name))
+    return ids
+
+
+# ---------------------------------------------------------------- Knowledge Galaxy export
+def safe_filename(title, note_id):
+    t = re.sub(r'[<>:"/\\|?*\x00-\x1f#\[\]]', "", title).strip(" .")[:60].strip(" .") or "Note"
+    return f"{t} ({note_id}).md"
+
+
+def export_galaxy(notes_dir=NOTES_DIR):
+    """Write notes as .md files (one folder per source) and rebuild the galaxy data."""
+    tmp = notes_dir + ".tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    rows = db.query("SELECT id, source, title, body FROM notes ORDER BY id")
+    for r in rows:
+        folder = os.path.join(tmp, {"page": "website", "upload": "uploads"}.get(r["source"], "owner"))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, safe_filename(r["title"], r["id"])), "w", encoding="utf-8") as f:
+            f.write(f"# {r['title']}\n\n{r['body']}\n")
+    os.makedirs(tmp, exist_ok=True)
+    shutil.rmtree(notes_dir, ignore_errors=True)
+    os.replace(tmp, notes_dir)
+    if not rows:
+        return 0
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    import build   # Knowledge Galaxy indexer
+    paths = build.find_notes(notes_dir)
+    nodes, full = [], []
+    for i, path in enumerate(paths):
+        node, rec = build.read_note(path, notes_dir, i)
+        nodes.append(node)
+        full.append(rec)
+    build.write_outputs(nodes, build.compute_links(full), full, notes_dir)
+    return len(nodes)

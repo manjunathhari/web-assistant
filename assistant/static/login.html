@@ -1,0 +1,23 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>Assistant admin login</title><style>
+:root{--bg:#f5f7fb;--card:#fff;--ink:#0f172a;--mute:#64748b;--line:#e2e8f0;--blue:#2563eb;--red:#dc2626;--green:#16a34a}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--ink:#e5e7eb;--mute:#94a3b8;--line:#1f2937}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.box{max-width:380px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px}
+h1{font-size:20px;margin:0 0 4px}p{color:var(--mute);margin:0 0 18px}label{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+input{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font-size:15px}
+button{margin-top:18px;width:100%;padding:11px;border:0;border-radius:8px;background:var(--blue);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.err{color:var(--red);font-size:14px;min-height:20px;margin-top:10px}
+</style></head><body>
+<form class="box" id="f"><h1>Assistant admin</h1><p>Owner login</p>
+<label for="u">Username</label><input id="u" autocomplete="username" required>
+<label for="p">Password</label><input id="p" type="password" autocomplete="current-password" required>
+<button>Log in</button><div class="err" id="e"></div></form>
+<script>
+f.onsubmit = async (ev) => {
+  ev.preventDefault(); e.textContent = "";
+  const r = await fetch("/admin/api/login", {method: "POST", headers: {"Content-Type": "application/json", "X-Admin": "1"},
+    body: JSON.stringify({username: u.value, password: p.value})});
+  if (r.ok) location.href = "/admin"; else e.textContent = (await r.json()).detail || "Login failed";
+};
+</script></body></html>

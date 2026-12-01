@@ -1,0 +1,468 @@
+"""Website assistant server.
+
+    python -m assistant.app                 (http://0.0.0.0:4800 by default; set HOST / PORT)
+
+Public (what visitors' browsers use):
+    GET  /widget.js      the orb. The site owner adds one <script> tag to their website.
+    GET  /api/config     greeting and appointment details for the orb
+    POST /api/ask        a visitor's question -> spoken answer
+
+Behind the admin login (/admin): settings and API keys, the pages table, notes
+(review, edit, delete, add), file uploads, update schedule and "Update now",
+a test chat, and the Knowledge Galaxy view.
+"""
+import contextlib
+import os
+import threading
+import time
+import urllib.parse
+from collections import defaultdict, deque
+
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+
+from . import auth, brain, db, notes, updater
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATIC = os.path.join(HERE, "static")
+VIEWER_DIR = os.path.join(db.ROOT, "viewer")
+ASK_PER_MINUTE = 20
+SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "auto")   # auto | 1 | 0
+
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    startup()
+    yield
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+_ask_hits = defaultdict(deque)
+_ask_lock = threading.Lock()
+
+
+def client_ip(request):
+    fwd = request.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() if fwd and os.environ.get("TRUST_PROXY") == "1" else (request.client.host if request.client else "?")
+
+
+# ---------------------------------------------------------------- CORS for the orb
+def allowed_origins():
+    s = db.get_settings()
+    out = set()
+    for u in [s["site_url"]] + s["allowed_origins"].split(","):
+        u = u.strip()
+        if not u:
+            continue
+        if "://" not in u:
+            u = "https://" + u
+        p = urllib.parse.urlsplit(u)
+        host = p.netloc.lower()
+        out.add(f"{p.scheme}://{host}")
+        bare = host.removeprefix("www.")
+        out.add(f"{p.scheme}://{bare}")
+        out.add(f"{p.scheme}://www.{bare}")
+    return out
+
+
+@app.middleware("http")
+async def security(request: Request, call_next):
+    path = request.url.path
+    origin = request.headers.get("origin")
+    is_api = path.startswith("/api/")
+    if request.method == "OPTIONS" and is_api:
+        resp = PlainTextResponse("", status_code=204)
+    else:
+        if path.startswith("/admin/api/") and request.method not in ("GET", "HEAD"):
+            # Admin writes need a custom header: other websites can't send it (CSRF guard).
+            if request.headers.get("x-admin") != "1":
+                return JSONResponse({"error": "Missing admin header"}, status_code=403)
+        resp = await call_next(request)
+    if is_api and origin and origin in allowed_origins():
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        resp.headers["Access-Control-Max-Age"] = "600"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    if path.startswith("/admin"):
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+    return resp
+
+
+# ---------------------------------------------------------------- public: the orb
+@app.get("/", response_class=PlainTextResponse)
+def root():
+    return "Website assistant is running."
+
+
+@app.get("/widget.js")
+def widget():
+    return FileResponse(os.path.join(STATIC, "widget.js"), media_type="application/javascript",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+
+@app.get("/api/config")
+def public_config():
+    s = db.get_settings()
+    return {"name": s["assistant_name"], "greeting": s["greeting"],
+            "appointment_text": s["appointment_text"], "appointment_url": s["appointment_url"]}
+
+
+def rate_limited(ip):
+    now = time.time()
+    with _ask_lock:
+        q = _ask_hits[ip]
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= ASK_PER_MINUTE:
+            return True
+        q.append(now)
+        return False
+
+
+def answer_question(body):
+    question = str((body or {}).get("question", "")).strip()[:1000]
+    if not question:
+        raise HTTPException(400, "Ask a question first.")
+    s = db.get_settings()
+    try:
+        result = brain.ask(question, (body or {}).get("history"))
+    except brain.BrainError as e:
+        print(f"[assistant] setup problem: {e}")
+        result = {"answer": "Sorry, I can't answer right now. " + s["appointment_text"],
+                  "intent": "not_covered", "sources": [], "setup_error": str(e)}
+    if result["intent"] == "not_covered":
+        result["appointment_text"] = s["appointment_text"]
+        result["appointment_url"] = s["appointment_url"]
+        if s["appointment_text"] and s["appointment_text"] not in result["answer"]:
+            result["answer"] = result["answer"].rstrip() + " " + s["appointment_text"]
+    return result
+
+
+@app.post("/api/ask")
+async def ask(request: Request):
+    if rate_limited(client_ip(request)):
+        return JSONResponse({"error": "Too many questions. Please wait a minute."}, status_code=429)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Send JSON like {\"question\": \"...\"}")
+    result = answer_question(body)
+    result.pop("setup_error", None)   # visitors never see setup details
+    return result
+
+
+# ---------------------------------------------------------------- admin: login
+def current_admin(request):
+    return auth.read_session(request.cookies.get(auth.COOKIE))
+
+
+def require_admin(request):
+    user = current_admin(request)
+    if not user:
+        raise HTTPException(401, "Please log in")
+    return user
+
+
+def page(name):
+    with open(os.path.join(STATIC, name), encoding="utf-8") as f:
+        return HTMLResponse(f.read())
+
+
+@app.get("/admin")
+@app.get("/admin/")
+def admin_home(request: Request):
+    if not auth.has_admin():
+        return RedirectResponse("/admin/setup", status_code=303)
+    if not current_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return page("admin.html")
+
+
+@app.get("/admin/login")
+def login_page():
+    return page("login.html")
+
+
+@app.get("/admin/setup")
+def setup_page():
+    if auth.has_admin():
+        return RedirectResponse("/admin/login", status_code=303)
+    auth.setup_code()
+    return page("setup.html")
+
+
+def set_cookie(resp, request, token):
+    secure = request.url.scheme == "https" if SECURE_COOKIES == "auto" else SECURE_COOKIES == "1"
+    resp.set_cookie(auth.COOKIE, token, httponly=True, samesite="strict", secure=secure,
+                    max_age=auth.SESSION_HOURS * 3600, path="/admin")
+
+
+@app.post("/admin/api/setup")
+async def do_setup(request: Request):
+    if auth.has_admin():
+        raise HTTPException(400, "An admin already exists. Log in instead.")
+    b = await request.json()
+    user, pw, code = str(b.get("username", "")).strip(), str(b.get("password", "")), str(b.get("code", ""))
+    ip = client_ip(request)
+    if auth.locked_out(ip):
+        raise HTTPException(429, "Too many tries. Wait 15 minutes.")
+    if not auth.use_setup_code(code):
+        auth.note_failure(ip)
+        raise HTTPException(403, "Wrong setup code. It's in the server window and in data/setup-code.txt.")
+    if not user or len(pw) < 10:
+        raise HTTPException(400, "Pick a username and a password of at least 10 characters.")
+    auth.create_admin(user, pw)
+    auth.clear_setup_code()
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, request, auth.make_session(user))
+    return resp
+
+
+@app.post("/admin/api/login")
+async def do_login(request: Request):
+    ip = client_ip(request)
+    if auth.locked_out(ip):
+        raise HTTPException(429, "Too many failed logins. Wait 15 minutes.")
+    b = await request.json()
+    user, pw = str(b.get("username", "")).strip(), str(b.get("password", ""))
+    if not auth.verify(user, pw):
+        auth.note_failure(ip)
+        raise HTTPException(401, "Wrong username or password.")
+    auth.note_success(ip)
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, request, auth.make_session(user))
+    return resp
+
+
+@app.post("/admin/api/logout")
+def do_logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/admin")
+    return resp
+
+
+@app.post("/admin/api/password")
+async def change_password(request: Request):
+    user = require_admin(request)
+    b = await request.json()
+    if not auth.verify(user, str(b.get("current", ""))):
+        raise HTTPException(403, "Current password is wrong.")
+    new = str(b.get("new", ""))
+    if len(new) < 10:
+        raise HTTPException(400, "New password needs at least 10 characters.")
+    auth.create_admin(user, new)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- admin: settings
+def mask(v):
+    return ("•" * 8 + v[-4:]) if v else ""
+
+
+@app.get("/admin/api/settings")
+def get_settings(request: Request):
+    require_admin(request)
+    s = db.get_settings()
+    out = {k: v for k, v in s.items() if k not in db.SECRET_SETTINGS}
+    out["anthropic_api_key"] = mask(s["anthropic_api_key"])
+    out["gemini_api_key"] = mask(s["gemini_api_key"])
+    out["user"] = current_admin(request)
+    return out
+
+
+@app.post("/admin/api/settings")
+async def save_settings(request: Request):
+    require_admin(request)
+    b = await request.json()
+    old = db.get_settings()
+    values = {}
+    for k, v in b.items():
+        if k not in db.DEFAULT_SETTINGS or k in ("secret_key", "schedule_set_at"):
+            continue
+        v = str(v).strip()
+        if k in ("anthropic_api_key", "gemini_api_key") and (not v or v.startswith("•")):
+            continue   # blank or masked = keep the saved key
+        values[k] = v
+    if values.get("provider", "anthropic") not in ("anthropic", "gemini"):
+        raise HTTPException(400, "Provider must be anthropic or gemini")
+    if values.get("schedule_mode", "manual") not in ("manual", "daily", "weekly"):
+        raise HTTPException(400, "Schedule must be manual, daily or weekly")
+    if any(values.get(k, old[k]) != old[k] for k in ("schedule_mode", "schedule_time", "schedule_weekday")):
+        values["schedule_set_at"] = str(time.time())
+    db.set_settings(values)
+    return {"ok": True}
+
+
+@app.post("/admin/api/clear-key")
+async def clear_key(request: Request):
+    require_admin(request)
+    b = await request.json()
+    if b.get("which") in ("anthropic_api_key", "gemini_api_key"):
+        db.set_settings({b["which"]: ""})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- admin: updates
+@app.get("/admin/api/status")
+def status(request: Request):
+    require_admin(request)
+    s = db.get_settings()
+    nxt = updater.next_due_time(s)
+    return {
+        "running": updater.is_running(),
+        "last_run": db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1"),
+        "next_run": nxt.isoformat(timespec="minutes") if nxt else None,
+        "counts": {
+            "pages": db.one("SELECT count(*) AS n FROM pages")["n"],
+            "notes": db.one("SELECT count(*) AS n FROM notes")["n"],
+            "uploads": db.one("SELECT count(DISTINCT source_ref) AS n FROM notes WHERE source = 'upload'")["n"],
+        },
+        "galaxy": os.path.exists(os.path.join(VIEWER_DIR, "index.html")),
+        "ready": bool(s[f"{s['provider']}_api_key"]),
+    }
+
+
+@app.post("/admin/api/update")
+def update_now(request: Request):
+    require_admin(request)
+    if not db.get_setting("site_url").strip():
+        raise HTTPException(400, "Set the website address in Settings first.")
+    if not updater.start_update("manual"):
+        raise HTTPException(409, "An update is already running.")
+    return {"ok": True}
+
+
+@app.get("/admin/api/runs")
+def runs(request: Request):
+    require_admin(request)
+    return db.query("SELECT * FROM runs ORDER BY id DESC LIMIT 30")
+
+
+# ---------------------------------------------------------------- admin: pages & notes
+@app.get("/admin/api/pages")
+def pages(request: Request):
+    require_admin(request)
+    return db.query("SELECT p.id, p.url, p.title, p.status, p.error, p.excluded, p.fetched_at, length(p.text) AS chars, "
+                    "n.id AS note_id FROM pages p LEFT JOIN notes n ON n.source = 'page' AND n.source_ref = p.url "
+                    "ORDER BY p.url")
+
+
+@app.post("/admin/api/pages/restore")
+async def restore(request: Request):
+    require_admin(request)
+    b = await request.json()
+    notes.restore_page(str(b.get("url", "")))
+    return {"ok": True}
+
+
+@app.get("/admin/api/notes")
+def list_notes(request: Request, search: str = ""):
+    require_admin(request)
+    return notes.list_notes(search.strip())
+
+
+@app.get("/admin/api/notes/{note_id}")
+def get_note(request: Request, note_id: int):
+    require_admin(request)
+    n = notes.get_note(note_id)
+    if not n:
+        raise HTTPException(404, "Note not found")
+    return n
+
+
+@app.post("/admin/api/notes")
+async def new_note(request: Request):
+    require_admin(request)
+    b = await request.json()
+    return {"id": notes.add_note(b.get("title", ""), b.get("body", ""))}
+
+
+@app.put("/admin/api/notes/{note_id}")
+async def save_note(request: Request, note_id: int):
+    require_admin(request)
+    if not notes.get_note(note_id):
+        raise HTTPException(404, "Note not found")
+    b = await request.json()
+    notes.edit_note(note_id, b.get("title", ""), b.get("body", ""))
+    return {"ok": True}
+
+
+@app.delete("/admin/api/notes/{note_id}")
+def remove_note(request: Request, note_id: int):
+    require_admin(request)
+    if not notes.delete_note(note_id):
+        raise HTTPException(404, "Note not found")
+    return {"ok": True}
+
+
+@app.post("/admin/api/upload")
+async def upload(request: Request, files: list[UploadFile] = File(...)):
+    require_admin(request)
+    results = []
+    for f in files:
+        data = await f.read(notes.MAX_UPLOAD_BYTES + 1)
+        try:
+            ids = notes.add_upload(f.filename, data)
+            results.append({"file": f.filename, "ok": True, "notes": len(ids)})
+        except Exception as e:
+            results.append({"file": f.filename, "ok": False, "error": str(e)})
+    return {"results": results}
+
+
+@app.post("/admin/api/rebuild-galaxy")
+def rebuild_galaxy(request: Request):
+    require_admin(request)
+    return {"notes": notes.export_galaxy()}
+
+
+@app.post("/admin/api/test-ask")
+async def test_ask(request: Request):
+    require_admin(request)
+    result = answer_question(await request.json())
+    if result["sources"]:
+        result["source_titles"] = [notes.get_note(i)["title"] for i in result["sources"] if notes.get_note(i)]
+    return result
+
+
+@app.get("/admin/preview")
+def preview(request: Request):
+    if not current_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    return page("preview.html")
+
+
+@app.get("/admin/galaxy/{path:path}")
+def galaxy(request: Request, path: str):
+    if not current_admin(request):
+        return RedirectResponse("/admin/login", status_code=303)
+    path = path or "index.html"
+    full = os.path.realpath(os.path.join(VIEWER_DIR, path))
+    if not full.startswith(os.path.realpath(VIEWER_DIR) + os.sep) or not os.path.isfile(full):
+        raise HTTPException(404, "Galaxy viewer not found. Add viewer/index.html from Knowledge Galaxy.")
+    return FileResponse(full)
+
+
+# ---------------------------------------------------------------- start
+def startup():
+    db.connect()
+    auth.secret_key()
+    code = auth.setup_code()
+    if code:
+        print(f"\n  First start: open /admin and use setup code {code}\n  (also saved in {auth.SETUP_CODE_PATH})\n")
+    if os.environ.get("NO_SCHEDULER") != "1":
+        updater.start_scheduler()
+
+
+def main():
+    import uvicorn
+    uvicorn.run(app, host=os.environ.get("HOST", "0.0.0.0"), port=int(os.environ.get("PORT", "4800")),
+                proxy_headers=os.environ.get("TRUST_PROXY") == "1")
+
+
+if __name__ == "__main__":
+    main()

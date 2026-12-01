@@ -1,0 +1,141 @@
+"""SQLite storage: pages, notes, settings, update runs, admin users.
+
+One file (data/assistant.db by default, or $ASSISTANT_DB). Standard library only.
+"""
+import os
+import sqlite3
+import threading
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DB_PATH = os.environ.get("ASSISTANT_DB", os.path.join(ROOT, "data", "assistant.db"))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pages (
+    id          INTEGER PRIMARY KEY,
+    url         TEXT UNIQUE NOT NULL,
+    title       TEXT NOT NULL DEFAULT '',
+    text        TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'ok',     -- ok | error | skipped
+    error       TEXT NOT NULL DEFAULT '',
+    excluded    INTEGER NOT NULL DEFAULT 0,     -- owner deleted its note: don't recreate it
+    fetched_at  REAL NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,                  -- page | upload | manual
+    source_ref  TEXT NOT NULL DEFAULT '',       -- page url or uploaded file name
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    edited      INTEGER NOT NULL DEFAULT 0,     -- owner edited it: updates won't overwrite it
+    updated_at  REAL NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS notes_page_ref ON notes(source_ref) WHERE source = 'page';
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS runs (
+    id           INTEGER PRIMARY KEY,
+    trigger      TEXT NOT NULL,                 -- manual | schedule
+    status       TEXT NOT NULL,                 -- running | updated | failed
+    started_at   REAL NOT NULL,
+    finished_at  REAL,
+    pages        INTEGER NOT NULL DEFAULT 0,
+    notes_added  INTEGER NOT NULL DEFAULT 0,
+    notes_changed INTEGER NOT NULL DEFAULT 0,
+    errors       INTEGER NOT NULL DEFAULT 0,
+    message      TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS admins (
+    username  TEXT PRIMARY KEY,
+    pw_hash   TEXT NOT NULL
+);
+"""
+
+DEFAULT_SETTINGS = {
+    "site_url": "",
+    "provider": "anthropic",          # anthropic | gemini
+    "anthropic_api_key": "",
+    "anthropic_model": "claude-opus-5-5",
+    "gemini_api_key": "",
+    "gemini_model": "gemini-2.5-flash",
+    "assistant_name": "Assistant",
+    "greeting": "How may I help you?",
+    "appointment_text": "Would you like to schedule an appointment to discuss this further?",
+    "appointment_url": "",
+    "allowed_origins": "",            # comma separated; empty = same as site_url
+    "schedule_mode": "manual",        # manual | daily | weekly
+    "schedule_time": "02:00",         # HH:MM, server local time
+    "schedule_weekday": "0",          # 0 = Monday
+    "schedule_set_at": "0",           # when the schedule was last saved (no catch-up before this)
+    "max_pages": "300",
+    "secret_key": "",
+}
+SECRET_SETTINGS = {"anthropic_api_key", "gemini_api_key", "secret_key"}
+
+_lock = threading.RLock()
+_conn = None
+
+
+def connect(path=None):
+    """Open (or reopen) the database. Tests pass their own path."""
+    global _conn, DB_PATH
+    with _lock:
+        if path:
+            DB_PATH = path
+        if _conn is not None:
+            _conn.close()
+        os.makedirs(os.path.dirname(os.path.abspath(DB_PATH)), exist_ok=True)
+        _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        _conn.row_factory = sqlite3.Row
+        _conn.execute("PRAGMA journal_mode=WAL")
+        _conn.executescript(SCHEMA)
+        _conn.commit()
+        return _conn
+
+
+def conn():
+    return _conn or connect()
+
+
+def query(sql, args=()):
+    with _lock:
+        return [dict(r) for r in conn().execute(sql, args).fetchall()]
+
+
+def one(sql, args=()):
+    rows = query(sql, args)
+    return rows[0] if rows else None
+
+
+def execute(sql, args=()):
+    with _lock:
+        c = conn()
+        cur = c.execute(sql, args)
+        c.commit()
+        return cur.lastrowid
+
+
+# ---------------------------------------------------------------- settings
+def get_settings():
+    rows = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    return {**DEFAULT_SETTINGS, **rows}
+
+
+def get_setting(key):
+    return get_settings().get(key, "")
+
+
+def set_settings(values):
+    with _lock:
+        c = conn()
+        for k, v in values.items():
+            if k in DEFAULT_SETTINGS:
+                c.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
+                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, str(v)))
+        c.commit()
+
+
+def now():
+    return time.time()

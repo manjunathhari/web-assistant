@@ -1,0 +1,110 @@
+"""Note updates: read the website, refresh the notes, rebuild the galaxy.
+
+run_update() is used by the "Update now" button and by the scheduler. Each run is a row
+in the runs table; when it finishes its status is "updated" (or "failed") with a message
+like "Updated: 42 pages read, 3 new notes, 5 changed." The admin page shows it.
+"""
+import datetime
+import threading
+import time
+import traceback
+
+from . import db, notes, webdata
+
+_run_lock = threading.Lock()
+
+
+def is_running():
+    return _run_lock.locked()
+
+
+def run_update(trigger="manual", log=print):
+    if not _run_lock.acquire(blocking=False):
+        return None   # one update at a time
+    run_id = db.execute("INSERT INTO runs(trigger, status, started_at) VALUES(?, 'running', ?)", (trigger, db.now()))
+    try:
+        s = db.get_settings()
+        if not s["site_url"].strip():
+            raise ValueError("Set the website address in Settings first")
+        stats = webdata.crawl(s["site_url"], int(s["max_pages"] or 300), log=log)
+        added, changed = notes.sync_from_pages()
+        try:
+            notes.export_galaxy()
+        except Exception as e:   # the galaxy is a view; never fail the update for it
+            log(f"Galaxy export failed: {e}")
+        msg = f"Updated: {stats['pages']} pages read, {added} new notes, {changed} changed"
+        if stats["errors"]:
+            msg += f", {stats['errors']} pages could not be read"
+        db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
+                   "notes_changed = ?, errors = ?, message = ? WHERE id = ?",
+                   (db.now(), stats["pages"], added, changed, stats["errors"], msg + ".", run_id))
+    except Exception as e:
+        log(traceback.format_exc())
+        db.execute("UPDATE runs SET status = 'failed', finished_at = ?, message = ? WHERE id = ?",
+                   (db.now(), f"Update failed: {e}", run_id))
+    finally:
+        _run_lock.release()
+    return run_id
+
+
+def start_update(trigger="manual"):
+    """Run an update in the background. Returns False if one is already running."""
+    if is_running():
+        return False
+    threading.Thread(target=run_update, args=(trigger,), daemon=True).start()
+    return True
+
+
+# ---------------------------------------------------------------- schedule
+def last_due_time(s, now):
+    """The most recent moment a scheduled run was due, or None for manual mode."""
+    mode = s.get("schedule_mode", "manual")
+    if mode not in ("daily", "weekly"):
+        return None
+    try:
+        hh, mm = (int(x) for x in s.get("schedule_time", "02:00").split(":"))
+    except ValueError:
+        hh, mm = 2, 0
+    due = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if mode == "daily":
+        return due if due <= now else due - datetime.timedelta(days=1)
+    wd = int(s.get("schedule_weekday", "0") or 0) % 7
+    due -= datetime.timedelta(days=(now.weekday() - wd) % 7)
+    return due if due <= now else due - datetime.timedelta(days=7)
+
+
+def next_due_time(s, now=None):
+    now = now or datetime.datetime.now()
+    last = last_due_time(s, now)
+    if last is None:
+        return None
+    return last + datetime.timedelta(days=1 if s["schedule_mode"] == "daily" else 7)
+
+
+def schedule_tick(now=None):
+    """Start a scheduled run if one is due and hasn't happened yet. Returns True if started."""
+    now = now or datetime.datetime.now()
+    s = db.get_settings()
+    due = last_due_time(s, now)
+    if due is None or not s["site_url"].strip():
+        return False
+    if due.timestamp() < float(s.get("schedule_set_at") or 0):
+        return False   # the schedule was saved after this slot: wait for the next one
+    last = db.one("SELECT max(started_at) AS t FROM runs WHERE trigger = 'schedule'")
+    if last and last["t"] and last["t"] >= due.timestamp():
+        return False
+    return start_update("schedule")
+
+
+def scheduler_loop(stop_event, interval=30):
+    while not stop_event.wait(interval):
+        try:
+            schedule_tick()
+        except Exception:
+            traceback.print_exc()
+
+
+def start_scheduler():
+    stop = threading.Event()
+    threading.Thread(target=scheduler_loop, args=(stop,), daemon=True).start()
+    return stop
