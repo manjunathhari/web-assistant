@@ -16,7 +16,7 @@ import sys
 from . import db
 
 ROOT = db.ROOT
-NOTES_DIR = os.path.join(ROOT, "notes")
+NOTES_DIR = os.environ.get("ASSISTANT_NOTES_DIR") or os.path.join(ROOT, "notes")
 MIN_PAGE_CHARS = 40        # pages with less text than this don't make a note
 UPLOAD_PART_CHARS = 6000   # long uploads are split into parts of about this size
 UPLOAD_EXTS = {".txt", ".md", ".pdf", ".html", ".htm", ".csv", ".docx"}
