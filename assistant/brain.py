@@ -133,7 +133,7 @@ def ask(question, history=None):
     hist = clean_history(history)
     if not found and hist:
         found = find_notes(" ".join(q for q, _ in hist) + " " + question)   # follow-up questions
-    system = RULES.format(site=s["site_url"] or "this website", name=s["assistant_name"] or "Assistant")
+    system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant")
     extra = (s.get("assistant_instructions") or "").strip()
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "

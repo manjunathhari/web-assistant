@@ -24,15 +24,20 @@ def run_update(trigger="manual", log=print):
     run_id = db.execute("INSERT INTO runs(trigger, status, started_at) VALUES(?, 'running', ?)", (trigger, db.now()))
     try:
         s = db.get_settings()
-        if not s["site_url"].strip():
+        sites = db.site_urls(s)
+        if not sites:
             raise ValueError("Set the website address in Settings first")
-        stats = webdata.crawl(s["site_url"], int(s["max_pages"] or 300), log=log)
+        stats = {"pages": 0, "errors": 0}
+        for site in sites:   # each site gets its own page limit
+            one = webdata.crawl(site, int(s["max_pages"] or 300), log=log)
+            stats["pages"] += one["pages"]
+            stats["errors"] += one["errors"]
         added, changed = notes.sync_from_pages()
         try:
             notes.export_galaxy()
         except Exception as e:   # the galaxy is a view; never fail the update for it
             log(f"Galaxy export failed: {e}")
-        msg = f"Updated: {stats['pages']} pages read, {added} new notes, {changed} changed"
+        msg = f"Updated: {stats['pages']} pages read from {len(sites)} site{'s' if len(sites) > 1 else ''}, {added} new notes, {changed} changed"
         if stats["errors"]:
             msg += f", {stats['errors']} pages could not be read"
         db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
@@ -86,7 +91,7 @@ def schedule_tick(now=None):
     now = now or datetime.datetime.now()
     s = db.get_settings()
     due = last_due_time(s, now)
-    if due is None or not s["site_url"].strip():
+    if due is None or not db.site_urls(s):
         return False
     if due.timestamp() < float(s.get("schedule_set_at") or 0):
         return False   # the schedule was saved after this slot: wait for the next one

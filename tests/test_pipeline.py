@@ -60,9 +60,30 @@ def test_run_update_reports_updated_and_builds_galaxy(site, fresh_db, monkeypatc
     run_id = updater.run_update("manual", log=lambda *_: None)
     run = db.one("SELECT * FROM runs WHERE id = ?", (run_id,))
     assert run["status"] == "updated"
-    assert run["message"].startswith("Updated: 3 pages read, 3 new notes")
+    assert run["message"].startswith("Updated: 3 pages read from 1 site, 3 new notes")
     assert (tmp_path / "notes" / "website").is_dir()
     assert (tmp_path / "viewer" / "graph-data.js").exists()
+
+
+def test_site_urls_accepts_several_sites(fresh_db):
+    db.set_settings({"site_url": "manjunathharidas.com, https://roboticssurgeon.in/\nhttps://roboticssurgeon.in"})
+    assert db.site_urls() == ["manjunathharidas.com", "https://roboticssurgeon.in"]
+
+
+def test_run_update_reads_every_site(site, fresh_db, monkeypatch, tmp_path):
+    import build
+    for name in ("GRAPH_JS", "NOTES_JSON", "META_JSON", "ROOT"):
+        monkeypatch.setattr(build, name, getattr(build, name))
+    monkeypatch.setattr(notes, "ROOT", str(tmp_path))
+    base, _ = site
+    other = base.replace("127.0.0.1", "localhost")   # same files, but a second site by name
+    db.set_settings({"site_url": f"{base}, {other}"})
+    monkeypatch.setattr(webdata, "POLITE_DELAY", 0)
+    run = db.one("SELECT * FROM runs WHERE id = ?", (updater.run_update("manual", log=lambda *_: None),))
+    assert run["status"] == "updated", run["message"]
+    assert "from 2 sites" in run["message"]
+    hosts = {r["url"].split("/")[2].split(":")[0] for r in db.query("SELECT url FROM pages WHERE status = 'ok'")}
+    assert hosts == {"127.0.0.1", "localhost"}
 
 
 def test_update_without_site_fails_cleanly(fresh_db):

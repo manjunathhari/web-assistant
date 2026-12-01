@@ -312,8 +312,9 @@ def save_links(url, targets):
 
 
 if __name__ == "__main__":
-    site = sys.argv[1] if len(sys.argv) > 1 else db.get_setting("site_url")
-    if not site:
-        sys.exit("Usage: python -m assistant.webdata https://example.com")
-    s = crawl(site, int(db.get_setting("max_pages") or 300))
-    print(f"Done: {s['pages']} pages, {len(s['changed'])} new or changed, {s['errors']} errors")
+    sites = sys.argv[1:] or db.site_urls()
+    if not sites:
+        sys.exit("Usage: python -m assistant.webdata https://example.com [https://another.com]")
+    for site in sites:
+        s = crawl(site, int(db.get_setting("max_pages") or 300))
+        print(f"Done {site}: {s['pages']} pages, {len(s['changed'])} new or changed, {s['errors']} errors")

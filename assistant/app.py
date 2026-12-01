@@ -55,7 +55,7 @@ def client_ip(request):
 def allowed_origins():
     s = db.get_settings()
     out = set()
-    for u in [s["site_url"]] + s["allowed_origins"].split(","):
+    for u in db.site_urls(s) + s["allowed_origins"].split(","):
         u = u.strip()
         if not u:
             continue
@@ -394,7 +394,7 @@ def status(request: Request):
 @app.post("/admin/api/update")
 def update_now(request: Request):
     require_admin(request)
-    if not db.get_setting("site_url").strip():
+    if not db.site_urls():
         raise HTTPException(400, "Set the website address in Settings first.")
     if not updater.start_update("manual"):
         raise HTTPException(409, "An update is already running.")
@@ -524,7 +524,7 @@ def startup():
     if os.environ.get("NO_SCHEDULER") != "1":
         updater.start_scheduler()
         s = db.get_settings()
-        if s["site_url"].strip() and not db.one("SELECT 1 x FROM pages WHERE status = 'ok' LIMIT 1"):
+        if db.site_urls(s) and not db.one("SELECT 1 x FROM pages WHERE status = 'ok' LIMIT 1"):
             updater.start_update("first-start")   # the site was set but never read: read it now
 
 
