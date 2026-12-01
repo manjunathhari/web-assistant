@@ -47,6 +47,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
 .toast{position:fixed;right:20px;bottom:20px;background:#0f172a;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.3);display:none;max-width:360px}
 .drop{border:2px dashed var(--line);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
 .drop.over{border-color:var(--blue);color:var(--blue)}
+.prov{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}.prov h3{font-size:14px;margin:8px 0 0}
+.prov.off,.va.off{display:none}.keyhint{font-size:12px;color:var(--green)}.keyhint button{margin-left:6px;font-size:12px;background:none;border:0;color:var(--red);cursor:pointer}
 </style>
 </head>
 <body>
@@ -103,13 +105,49 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <div><label for="max_pages">Most pages to read</label><input id="max_pages" type="number" min="1" max="5000" data-s></div>
       <div><label for="allowed_origins">Other sites allowed to show the orb (comma separated)</label><input id="allowed_origins" placeholder="https://other.example.com" data-s></div>
     </div></div>
-    <div class="card"><h2>AI connection</h2><div class="row">
-      <div><label for="provider">AI provider</label><select id="provider" data-s><option value="anthropic">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select></div>
-      <div><label for="anthropic_api_key">Anthropic API key</label><input id="anthropic_api_key" type="password" autocomplete="off" placeholder="sk-ant-…" data-s></div>
-      <div><label for="anthropic_model">Claude model</label><input id="anthropic_model" data-s></div>
-      <div><label for="gemini_api_key">Gemini API key</label><input id="gemini_api_key" type="password" autocomplete="off" placeholder="AIza…" data-s></div>
-      <div><label for="gemini_model">Gemini model</label><input id="gemini_model" data-s></div>
-    </div><p class="muted">Keys are stored on this server only and never sent to visitors. Leave a key box as it is to keep the saved key.</p></div>
+    <div class="card"><h2>AI connection</h2>
+      <div class="row"><div><label for="provider">AI provider the orb uses</label><select id="provider" data-s>
+        <option value="anthropic">Claude (Anthropic)</option><option value="openai">OpenAI</option>
+        <option value="gemini">Gemini (Google AI Studio key)</option><option value="vertex">Gemini on Google Cloud (Vertex AI)</option></select></div></div>
+      <p class="muted">You can save keys for several providers and switch between them. Keys are encrypted on this server and are never sent back to any browser, including this page. Leave a key box empty to keep the saved key.</p>
+
+      <div class="prov" data-p="anthropic"><h3>Claude</h3><div class="row">
+        <div><label for="anthropic_api_key">Anthropic API key</label><input id="anthropic_api_key" type="password" autocomplete="off" data-s data-key></div>
+        <div><label for="anthropic_model">Model</label><input id="anthropic_model" list="anthropic_models" data-s><datalist id="anthropic_models"></datalist></div>
+        <div><label for="anthropic_effort">Effort</label><select id="anthropic_effort" data-s data-choices="anthropic"></select></div>
+      </div><p class="muted">Opus: best answers. Sonnet: fast and strong. Haiku: fastest and cheapest. Fable: most capable, most expensive. Lower effort answers faster; "low" suits a voice assistant.</p></div>
+
+      <div class="prov" data-p="openai"><h3>OpenAI</h3><div class="row">
+        <div><label for="openai_api_key">OpenAI API key</label><input id="openai_api_key" type="password" autocomplete="off" data-s data-key></div>
+        <div><label for="openai_model">Model</label><input id="openai_model" list="openai_models" data-s><datalist id="openai_models"></datalist></div>
+        <div><label for="openai_effort">Reasoning effort</label><select id="openai_effort" data-s data-choices="openai"></select></div>
+      </div><p class="muted">Not every model accepts every effort level; if one is refused, "Check connection" says so. Conversations are not stored on OpenAI's side.</p></div>
+
+      <div class="prov" data-p="gemini"><h3>Gemini (Google AI Studio)</h3><div class="row">
+        <div><label for="gemini_api_key">Gemini API key</label><input id="gemini_api_key" type="password" autocomplete="off" data-s data-key></div>
+        <div><label for="gemini_model">Model</label><input id="gemini_model" list="gemini_models" data-s><datalist id="gemini_models"></datalist></div>
+        <div><label for="gemini_thinking">Thinking level</label><select id="gemini_thinking" data-s data-choices="gemini"></select></div>
+      </div></div>
+
+      <div class="prov" data-p="vertex"><h3>Gemini on Google Cloud (Vertex AI)</h3><div class="row">
+        <div><label for="vertex_auth">Sign in with</label><select id="vertex_auth" data-s>
+          <option value="api_key">Google Cloud API key (express mode)</option><option value="service_account">Service account JSON key</option></select></div>
+        <div><label for="vertex_model">Model</label><input id="vertex_model" list="vertex_models" data-s><datalist id="vertex_models"></datalist></div>
+        <div><label for="vertex_thinking">Thinking level</label><select id="vertex_thinking" data-s data-choices="vertex"></select></div>
+      </div>
+      <div class="row va" data-a="api_key"><div><label for="vertex_api_key">Google Cloud API key</label><input id="vertex_api_key" type="password" autocomplete="off" data-s data-key></div></div>
+      <div class="va" data-a="service_account"><div class="row">
+        <div><label for="vertex_project">Project ID (blank = from the JSON key)</label><input id="vertex_project" data-s></div>
+        <div><label for="vertex_location">Location</label><input id="vertex_location" placeholder="global" data-s></div></div>
+        <label for="vertex_service_account">Service account JSON key (paste the whole file)</label>
+        <textarea id="vertex_service_account" style="min-height:90px" autocomplete="off" spellcheck="false" data-s data-key></textarea>
+        <p class="muted">Give the service account only the "Vertex AI User" role.</p></div></div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px">
+        <button class="btn" data-save>Save settings</button>
+        <button class="btn ghost" id="checkConn">Check connection</button>
+        <span class="muted" id="connResult"></span></div>
+    </div>
     <div class="card"><h2>What visitors hear</h2><div class="row">
       <div><label for="assistant_name">Assistant name</label><input id="assistant_name" data-s></div>
       <div><label for="greeting">Greeting</label><input id="greeting" data-s></div>
@@ -180,8 +218,34 @@ function show(id) {
 async function loadSettings() {
   settings = await api("settings");
   $("who").textContent = "Logged in as " + settings.user;
-  document.querySelectorAll("[data-s]").forEach(i => { i.value = settings[i.id] ?? ""; });
+  for (const [p, c] of Object.entries(settings.choices)) {
+    $(p + "_models").replaceChildren(...c.models.map(m => el("option", {value: m})));
+    document.querySelectorAll(`[data-choices="${p}"]`).forEach(sel =>
+      sel.replaceChildren(...c.efforts.map(e => el("option", {value: e}, e === "default" ? "model default" : e))));
+  }
+  document.querySelectorAll("[data-s]").forEach(i => { i.value = i.hasAttribute("data-key") ? "" : (settings[i.id] ?? ""); });
+  document.querySelectorAll("[data-key]").forEach(i => {
+    const hint = settings.key_hints[i.id];
+    i.placeholder = hint ? "Saved. Type a new key to replace it." : (i.tagName === "TEXTAREA" ? '{"type": "service_account", ...}' : "Paste key");
+    i.parentElement.querySelector(".keyhint")?.remove();
+    if (hint) i.parentElement.append(el("div", {class: "keyhint"}, "✓ Key " + hint,
+      el("button", {type: "button", onclick: async () => { if (!confirm("Remove this saved key?")) return;
+        await api("clear-key", {method: "POST", body: {which: i.id}}); toast("Key removed"); loadSettings(); }}, "Remove")));
+  });
+  showProvider();
 }
+function showProvider() {
+  document.querySelectorAll(".prov").forEach(d => d.classList.toggle("off", d.dataset.p !== $("provider").value));
+  document.querySelectorAll(".va").forEach(d => d.classList.toggle("off", d.dataset.a !== $("vertex_auth").value));
+}
+$("provider").onchange = showProvider; $("vertex_auth").onchange = showProvider;
+$("checkConn").onclick = async () => {
+  $("connResult").textContent = "Checking… (save first if you changed anything)";
+  try {
+    const r = await api("test-ask", {method: "POST", body: {question: "Hello"}});
+    $("connResult").textContent = r.setup_error ? "✗ " + r.setup_error : "✓ Connected. The AI answered: " + r.answer;
+  } catch (e) { $("connResult").textContent = "✗ " + e.message; }
+};
 document.querySelectorAll("[data-save]").forEach(b => b.onclick = async () => {
   const body = {};
   document.querySelectorAll("[data-s]").forEach(i => body[i.id] = i.value);

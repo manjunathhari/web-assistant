@@ -52,7 +52,7 @@ To build it yourself on Windows: `pip install -r requirements.txt pyinstaller` t
 
 ### What the owner can do in /admin
 
-- **Settings**: website address, AI provider (Claude or Gemini), API keys, assistant name, greeting, appointment link and message.
+- **Settings**: website address, AI provider, API keys, model and effort, assistant name, greeting, appointment link and message. "Check connection" tests the chosen AI.
 - **Update notes now**, or a **schedule** (daily or weekly at a set time). Each update reads every page of the website into the **pages table**, makes one **note** per page, and rebuilds the Knowledge Galaxy. When it finishes, the admin page shows "Updated: N pages read, X new notes, Y changed."
 - **Pages**: every page found, its status, and a link to its note.
 - **Notes**: review, edit, delete, or add notes. Edited notes are never overwritten by updates; deleted page notes are not brought back (restore them from Pages).
@@ -66,12 +66,41 @@ To build it yourself on Windows: `pip install -r requirements.txt pyinstaller` t
 
 The website must use https for the microphone to work. Speech uses the visitor's browser (Chrome, Edge, Safari); browsers without speech recognition get a small text box instead.
 
+### AI providers
+
+Pick one in Settings. Keys for several providers can be saved at once; switching is one click. Each is called through its official Python SDK.
+
+| Provider | Key | Models offered (any other model ID can be typed) | Effort setting |
+|---|---|---|---|
+| Claude (Anthropic) | Anthropic API key | claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-2 | effort: low, medium, high, xhigh, max |
+| OpenAI (Responses API) | OpenAI API key | gpt-6.2-sol, gpt-6.2-astra, gpt-6.1-terra, gpt-6-luna | reasoning effort: model default, none, minimal, low, medium, high, xhigh, max |
+| Gemini (Google AI Studio) | Gemini API key | gemini-3.8-flash, gemini-4-argon, gemini-3.6-flash, gemini-3.5-flash-lite, gemini-3.1-pro-preview | thinking level: model default, minimal, low, medium, high, xhigh |
+| Gemini on Google Cloud (Vertex AI) | Google Cloud API key (express mode), or a service account JSON key + project + location | same Gemini models | thinking level |
+
+"low" is the default everywhere because a voice assistant should answer quickly.
+
+### Keeping keys safe
+
+- API keys and the service account key are **encrypted** in the database (Fernet). The admin page only ever learns that a key is saved and its last 4 characters; the key itself never goes back to any browser.
+- The encryption key is in `data/master.key` (readable only by the server's user). On a server, set `ASSISTANT_MASTER_KEY` instead so the key isn't in the same folder as the database. Make one with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. If it's lost, re-enter the API keys.
+- Provider error messages are scrubbed of anything that looks like a key, and visitors never see setup errors.
+- Visitor conversations are not stored at OpenAI (`store: false`).
+
+### Security
+
+- Owner login: PBKDF2 password hash, signed HttpOnly SameSite=Strict cookie, 12-hour sessions, lockout after 5 wrong tries, a one-time setup code for the first login. Changing the password ends every other session.
+- Admin requests must carry a custom header (blocks cross-site requests); admin pages send a strict Content-Security-Policy and can't be framed.
+- The orb's API only answers browsers on the website addresses you set (CORS), with a per-visitor rate limit and size limits.
+- The website reader refuses private and internal addresses (including redirects to them), stays on the one site, and limits page and upload sizes. Set `ALLOW_PRIVATE_SITES=1` only to read an intranet site on purpose.
+- Run it behind HTTPS (for example nginx or Caddy in front). Set `TRUST_PROXY=1` only when a proxy you control sets `X-Forwarded-For`.
+
 ### Files
 
 - `assistant/webdata.py`: reads the website (sitemap first, else follows links) into the pages table. Also runs alone: `python -m assistant.webdata https://example.com`
 - `assistant/notes.py`: pages and uploads to notes, owner edits, export to `notes/` for the galaxy
 - `assistant/updater.py`: update runs, schedule, the "Updated" result
-- `assistant/brain.py`: picks the right notes and asks Claude or Gemini for a short spoken answer
+- `assistant/brain.py`: picks the right notes and asks Claude, OpenAI, Gemini or Google Cloud for a short spoken answer
+- `assistant/secrets_store.py`: encrypts API keys at rest and scrubs them from error messages
 - `assistant/auth.py`: owner login (hashed password, signed cookie, lockout after 5 wrong tries)
 - `assistant/app.py`: the server; `assistant/static/`: admin pages and `widget.js` (the orb)
 - `data/assistant.db`: everything is stored here (gitignored, including API keys)

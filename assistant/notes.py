@@ -21,6 +21,7 @@ MIN_PAGE_CHARS = 40        # pages with less text than this don't make a note
 UPLOAD_PART_CHARS = 6000   # long uploads are split into parts of about this size
 UPLOAD_EXTS = {".txt", ".md", ".pdf", ".html", ".htm", ".csv", ".docx"}
 MAX_UPLOAD_BYTES = 20_000_000
+MAX_PDF_PAGES = 1000
 
 
 # ---------------------------------------------------------------- pages -> notes
@@ -95,12 +96,23 @@ def file_to_text(name, data):
             from pypdf import PdfReader
         except ImportError:
             raise ValueError("Reading PDFs needs the pypdf package: pip install pypdf")
-        reader = PdfReader(io.BytesIO(data))
+        try:
+            reader = PdfReader(io.BytesIO(data))
+            n_pages = len(reader.pages)
+        except Exception:
+            raise ValueError("That PDF couldn't be read. Is it damaged or password protected?")
+        if n_pages(reader.pages) > MAX_PDF_PAGES:
+            raise ValueError(f"PDF has more than {MAX_PDF_PAGES} pages. Split it into smaller files.")
         return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
     if ext == ".docx":
         import zipfile
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            xml = z.read("word/document.xml").decode("utf-8", "replace")
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                if z.getinfo("word/document.xml").file_size > MAX_UPLOAD_BYTES * 5:
+                    raise ValueError("That Word file is too large once unpacked.")
+                xml = z.read("word/document.xml").decode("utf-8", "replace")
+        except (zipfile.BadZipFile, KeyError):
+            raise ValueError("That isn't a readable Word (.docx) file.")
         xml = re.sub(r"</w:p>", "\n", xml)
         return re.sub(r"<[^>]+>", "", xml).strip()
     text = data.decode("utf-8", "replace")

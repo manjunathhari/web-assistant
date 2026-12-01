@@ -9,8 +9,10 @@ How it finds pages:
 It respects robots.txt, stays on the same host, and only reads HTML pages.
 Standard library only.
 """
-import gzip
+import ipaddress
+import os
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -18,6 +20,7 @@ import urllib.parse
 import urllib.request
 import urllib.robotparser
 import xml.etree.ElementTree as ET
+import zlib
 from collections import deque
 from html.parser import HTMLParser
 
@@ -32,15 +35,48 @@ SITEMAP_PATHS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
 
 
 # ---------------------------------------------------------------- fetching
+class BlockedURL(ValueError):
+    pass
+
+
+def check_url(url):
+    """Refuse URLs that point at this server's own network (localhost, private ranges,
+    cloud metadata). Set ALLOW_PRIVATE_SITES=1 to crawl an intranet site on purpose."""
+    p = urllib.parse.urlsplit(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise BlockedURL(f"Not a web address: {url}")
+    if os.environ.get("ALLOW_PRIVATE_SITES") == "1":
+        return
+    try:
+        infos = socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))
+    except socket.gaierror as e:
+        raise urllib.error.URLError(e)
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global:
+            raise BlockedURL(f"{p.hostname} points to a private address; refusing to read it")
+
+
+class SafeRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)   # a redirect can't send us to a private address either
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(SafeRedirects)
+
+
 def fetch(url):
     """Return (final_url, content_type, bytes). Raises on HTTP/network errors."""
+    check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xml;q=0.9,*/*;q=0.5"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with _opener.open(req, timeout=TIMEOUT) as r:
         data = r.read(MAX_BYTES + 1)[:MAX_BYTES]
         if r.headers.get("Content-Encoding") == "gzip" or url.endswith(".gz"):
             try:
-                data = gzip.decompress(data)
-            except OSError:
+                d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                data = d.decompress(data, MAX_BYTES)   # never inflate past the size limit
+            except zlib.error:
                 pass
         return r.geturl(), r.headers.get("Content-Type", ""), data
 
@@ -221,7 +257,7 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY):
             continue
         try:
             final, ctype, data = fetch(url)
-            if "html" not in ctype.lower():
+            if "html" not in ctype.lower() or not same_site(final, host):
                 continue
             title, text, links = parse_page(decode(data, ctype), final)
             changed = save_page(url, title, text, "ok", "")

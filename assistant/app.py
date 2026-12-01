@@ -12,6 +12,7 @@ Behind the admin login (/admin): settings and API keys, the pages table, notes
 a test chat, and the Knowledge Galaxy view.
 """
 import contextlib
+import json
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 VIEWER_DIR = os.path.join(db.ROOT, "viewer")
 ASK_PER_MINUTE = 20
+MAX_REQUEST = 1_000_000            # bytes, any request except uploads
+MAX_UPLOAD_REQUEST = 105_000_000   # a few files of up to 20 MB each
 SECURE_COOKIES = os.environ.get("SECURE_COOKIES", "auto")   # auto | 1 | 0
 
 
@@ -70,6 +73,12 @@ def allowed_origins():
 async def security(request: Request, call_next):
     path = request.url.path
     origin = request.headers.get("origin")
+    try:
+        size = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        return JSONResponse({"error": "Bad Content-Length"}, status_code=400)
+    if size > (MAX_UPLOAD_REQUEST if path == "/admin/api/upload" else MAX_REQUEST):
+        return JSONResponse({"error": "Request too large"}, status_code=413)
     is_api = path.startswith("/api/")
     if request.method == "OPTIONS" and is_api:
         resp = PlainTextResponse("", status_code=204)
@@ -86,11 +95,19 @@ async def security(request: Request, call_next):
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
         resp.headers["Access-Control-Max-Age"] = "600"
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.scheme == "https":
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000"
     if path.startswith("/admin"):
         resp.headers["Cache-Control"] = "no-store"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Content-Security-Policy"] = ADMIN_CSP
     return resp
+
+
+# Admin pages may only load and talk to this server; nothing can frame them.
+ADMIN_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 # ---------------------------------------------------------------- public: the orb
@@ -115,6 +132,9 @@ def public_config():
 def rate_limited(ip):
     now = time.time()
     with _ask_lock:
+        if len(_ask_hits) > 10000:   # forget idle visitors so memory can't grow without limit
+            for k in [k for k, q in _ask_hits.items() if not q or now - q[-1] > 60]:
+                del _ask_hits[k]
         q = _ask_hits[ip]
         while q and now - q[0] > 60:
             q.popleft()
@@ -255,24 +275,50 @@ async def change_password(request: Request):
     new = str(b.get("new", ""))
     if len(new) < 10:
         raise HTTPException(400, "New password needs at least 10 characters.")
-    auth.create_admin(user, new)
-    return {"ok": True}
+    auth.create_admin(user, new)   # this also ends every other session
+    resp = JSONResponse({"ok": True})
+    set_cookie(resp, request, auth.make_session(user))
+    return resp
 
 
 # ---------------------------------------------------------------- admin: settings
-def mask(v):
-    return ("•" * 8 + v[-4:]) if v else ""
+KEY_FIELDS = ("anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "vertex_service_account")
+CHOICE_FIELDS = {
+    "provider": set(brain.PROVIDERS),
+    "anthropic_effort": set(brain.CLAUDE_EFFORTS),
+    "openai_effort": set(brain.OPENAI_EFFORTS),
+    "gemini_thinking": set(brain.GEMINI_THINKING),
+    "vertex_thinking": set(brain.GEMINI_THINKING),
+    "vertex_auth": {"api_key", "service_account"},
+    "schedule_mode": {"manual", "daily", "weekly"},
+}
+
+
+def key_hint(field, value):
+    """What the admin page may know about a saved key: that it exists, and its last 4 characters."""
+    if not value:
+        return ""
+    return "saved" if field == "vertex_service_account" else "saved, ends …" + value[-4:]
 
 
 @app.get("/admin/api/settings")
 def get_settings(request: Request):
     require_admin(request)
     s = db.get_settings()
-    out = {k: v for k, v in s.items() if k not in db.SECRET_SETTINGS}
-    out["anthropic_api_key"] = mask(s["anthropic_api_key"])
-    out["gemini_api_key"] = mask(s["gemini_api_key"])
+    out = {k: v for k, v in s.items() if k not in db.SECRET_SETTINGS}   # keys never leave the server
+    out["key_hints"] = {k: key_hint(k, s[k]) for k in KEY_FIELDS}
+    out["choices"] = brain.CHOICES
     out["user"] = current_admin(request)
     return out
+
+
+def check_service_account(raw):
+    try:
+        info = json.loads(raw)
+    except ValueError:
+        raise HTTPException(400, "The service account key must be the JSON file from Google Cloud.")
+    if not isinstance(info, dict) or info.get("type") != "service_account" or "private_key" not in info:
+        raise HTTPException(400, "That JSON isn't a Google Cloud service account key.")
 
 
 @app.post("/admin/api/settings")
@@ -285,13 +331,18 @@ async def save_settings(request: Request):
         if k not in db.DEFAULT_SETTINGS or k in ("secret_key", "schedule_set_at"):
             continue
         v = str(v).strip()
-        if k in ("anthropic_api_key", "gemini_api_key") and (not v or v.startswith("•")):
-            continue   # blank or masked = keep the saved key
+        if k in KEY_FIELDS:
+            if not v:
+                continue   # blank = keep the saved key
+            if len(v) > 20000:
+                raise HTTPException(400, "That key is too long.")
+            if k == "vertex_service_account":
+                check_service_account(v)
+        elif k in CHOICE_FIELDS and v not in CHOICE_FIELDS[k]:
+            raise HTTPException(400, f"Unknown value for {k}.")
+        elif len(v) > 2000:
+            raise HTTPException(400, f"{k} is too long.")
         values[k] = v
-    if values.get("provider", "anthropic") not in ("anthropic", "gemini"):
-        raise HTTPException(400, "Provider must be anthropic or gemini")
-    if values.get("schedule_mode", "manual") not in ("manual", "daily", "weekly"):
-        raise HTTPException(400, "Schedule must be manual, daily or weekly")
     if any(values.get(k, old[k]) != old[k] for k in ("schedule_mode", "schedule_time", "schedule_weekday")):
         values["schedule_set_at"] = str(time.time())
     db.set_settings(values)
@@ -302,12 +353,18 @@ async def save_settings(request: Request):
 async def clear_key(request: Request):
     require_admin(request)
     b = await request.json()
-    if b.get("which") in ("anthropic_api_key", "gemini_api_key"):
+    if b.get("which") in KEY_FIELDS:
         db.set_settings({b["which"]: ""})
     return {"ok": True}
 
 
 # ---------------------------------------------------------------- admin: updates
+def ai_ready(s):
+    if s["provider"] == "vertex" and s["vertex_auth"] == "service_account":
+        return bool(s["vertex_service_account"])
+    return bool(s.get(f"{s['provider']}_api_key"))
+
+
 @app.get("/admin/api/status")
 def status(request: Request):
     require_admin(request)
@@ -323,7 +380,7 @@ def status(request: Request):
             "uploads": db.one("SELECT count(DISTINCT source_ref) AS n FROM notes WHERE source = 'upload'")["n"],
         },
         "galaxy": os.path.exists(os.path.join(VIEWER_DIR, "index.html")),
-        "ready": bool(s[f"{s['provider']}_api_key"]),
+        "ready": ai_ready(s),
     }
 
 
@@ -449,7 +506,9 @@ def galaxy(request: Request, path: str):
 
 # ---------------------------------------------------------------- start
 def startup():
+    os.umask(0o077)   # files this server creates (database, keys, notes) are private to its user
     db.connect()
+    db.encrypt_old_secrets()
     auth.secret_key()
     code = auth.setup_code()
     if code:

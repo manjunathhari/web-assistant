@@ -109,3 +109,24 @@ def test_schedule_tick_runs_once_per_slot(fresh_db, monkeypatch):
     db.execute("DELETE FROM runs")
     db.set_settings({"schedule_set_at": str(now.timestamp())})
     assert updater.schedule_tick(now) is False
+
+
+def test_crawler_refuses_private_addresses(site, fresh_db, monkeypatch):
+    base, _ = site
+    monkeypatch.delenv("ALLOW_PRIVATE_SITES", raising=False)
+    for url in [base + "/", "http://169.254.169.254/latest/meta-data/", "http://localhost:9/", "file:///etc/passwd"]:
+        try:
+            webdata.fetch(url)
+            assert False, url
+        except webdata.BlockedURL:
+            pass
+    stats = webdata.crawl(base, delay=0, log=lambda *_: None)
+    assert stats["pages"] == 0
+
+
+def test_uploads_reject_broken_files(fresh_db):
+    import pytest
+    with pytest.raises(ValueError, match="PDF"):
+        notes.add_upload("bad.pdf", b"not a pdf at all")
+    with pytest.raises(ValueError, match="Word"):
+        notes.add_upload("bad.docx", b"not a zip")

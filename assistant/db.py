@@ -56,16 +56,34 @@ CREATE TABLE IF NOT EXISTS admins (
 
 DEFAULT_SETTINGS = {
     "site_url": "",
-    "provider": "anthropic",          # anthropic | gemini
+    "provider": "anthropic",          # anthropic | openai | gemini | vertex
+    # Claude (Anthropic API)
     "anthropic_api_key": "",
     "anthropic_model": "claude-opus-5-5",
+    "anthropic_effort": "low",        # low | medium | high | xhigh | max
+    # OpenAI (Responses API)
+    "openai_api_key": "",
+    "openai_model": "gpt-6.2-sol",
+    "openai_effort": "low",           # default | none | minimal | low | medium | high | xhigh | max
+    # Gemini (Google AI Studio key)
     "gemini_api_key": "",
-    "gemini_model": "gemini-2.5-flash",
+    "gemini_model": "gemini-3.8-flash",
+    "gemini_thinking": "low",         # default | minimal | low | medium | high | xhigh
+    # Gemini on Google Cloud (Vertex AI)
+    "vertex_auth": "api_key",         # api_key (express mode) | service_account
+    "vertex_api_key": "",
+    "vertex_service_account": "",     # service account JSON
+    "vertex_project": "",
+    "vertex_location": "global",
+    "vertex_model": "gemini-3.8-flash",
+    "vertex_thinking": "low",
+    # What visitors hear
     "assistant_name": "Assistant",
     "greeting": "How may I help you?",
     "appointment_text": "Would you like to schedule an appointment to discuss this further?",
     "appointment_url": "",
     "allowed_origins": "",            # comma separated; empty = same as site_url
+    # Updates
     "schedule_mode": "manual",        # manual | daily | weekly
     "schedule_time": "02:00",         # HH:MM, server local time
     "schedule_weekday": "0",          # 0 = Monday
@@ -73,7 +91,8 @@ DEFAULT_SETTINGS = {
     "max_pages": "300",
     "secret_key": "",
 }
-SECRET_SETTINGS = {"anthropic_api_key", "gemini_api_key", "secret_key"}
+SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key",
+                   "vertex_service_account", "secret_key"}   # stored encrypted, never sent to a browser
 
 _lock = threading.RLock()
 _conn = None
@@ -93,6 +112,10 @@ def connect(path=None):
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
         _conn.commit()
+        try:
+            os.chmod(DB_PATH, 0o600)   # only the server's user may read the database
+        except OSError:
+            pass
         return _conn
 
 
@@ -120,7 +143,10 @@ def execute(sql, args=()):
 
 # ---------------------------------------------------------------- settings
 def get_settings():
+    from .secrets_store import decrypt
     rows = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
+    for k in SECRET_SETTINGS & rows.keys():
+        rows[k] = decrypt(rows[k])
     return {**DEFAULT_SETTINGS, **rows}
 
 
@@ -129,13 +155,25 @@ def get_setting(key):
 
 
 def set_settings(values):
+    from .secrets_store import encrypt
     with _lock:
         c = conn()
         for k, v in values.items():
+            if k in SECRET_SETTINGS:
+                v = encrypt(str(v))
             if k in DEFAULT_SETTINGS:
                 c.execute("INSERT INTO settings(key, value) VALUES(?, ?) "
                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, str(v)))
         c.commit()
+
+
+def encrypt_old_secrets():
+    """Encrypt any secrets saved before encryption existed."""
+    from .secrets_store import PREFIX
+    plain = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")
+             if r["key"] in SECRET_SETTINGS and r["value"] and not r["value"].startswith(PREFIX)}
+    if plain:
+        set_settings(plain)
 
 
 def now():
