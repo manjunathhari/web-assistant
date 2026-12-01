@@ -1,0 +1,111 @@
+"""Website pages -> pages table -> notes -> owner edits -> updates."""
+import datetime
+
+from assistant import db, notes, updater, webdata
+
+
+def test_crawl_fills_pages_table(site, fresh_db):
+    base, _ = site
+    stats = webdata.crawl(base, delay=0, log=lambda *_: None)
+    assert stats["pages"] == 3 and stats["errors"] == 0
+    rows = {r["url"]: r for r in db.query("SELECT * FROM pages")}
+    home = rows[base + "/"]
+    assert home["title"] == "Demo Clinic"
+    assert "robotic knee replacement" in home["text"]
+    assert "Menu" not in home["text"] and "Copyright" not in home["text"]   # nav/footer dropped
+    assert "do not index" not in rows[base + "/about/"]["text"]            # scripts dropped
+
+
+def test_crawl_without_sitemap_follows_links(site, fresh_db):
+    base, path = site
+    (path / "sitemap.xml").unlink()
+    (path / "robots.txt").write_text("User-agent: *\nAllow: /\n")
+    (path / "index.html").write_text("<html><body><h1>Home</h1><p>Welcome to the clinic home page text.</p>"
+                                     "<a href='/contact/'>Contact</a><a href='https://elsewhere.example/'>x</a></body></html>")
+    stats = webdata.crawl(base, delay=0, log=lambda *_: None)
+    urls = {r["url"] for r in db.query("SELECT url FROM pages")}
+    assert urls == {base + "/", base + "/contact/", base + "/about/"}
+    assert stats["pages"] == 3
+
+
+def test_notes_follow_pages_and_respect_owner(site, fresh_db):
+    base, path = site
+    webdata.crawl(base, delay=0, log=lambda *_: None)
+    assert notes.sync_from_pages() == (3, 0)
+    assert notes.sync_from_pages() == (0, 0)
+
+    about = db.one("SELECT id FROM notes WHERE source_ref = ?", (base + "/about/",))["id"]
+    contact = db.one("SELECT id FROM notes WHERE source_ref = ?", (base + "/contact/",))["id"]
+    notes.edit_note(about, "About Dr Rao", "Owner wrote this.")
+    notes.delete_note(contact)
+
+    # The site changes, then an update runs.
+    (path / "about" / "index.html").write_text("<html><body><h1>About</h1><p>Completely new text about the doctor here.</p></body></html>")
+    webdata.crawl(base, delay=0, log=lambda *_: None)
+    notes.sync_from_pages()
+    assert notes.get_note(about)["body"] == "Owner wrote this."            # edits kept
+    assert db.one("SELECT 1 AS x FROM notes WHERE source_ref = ?", (base + "/contact/",)) is None   # stays deleted
+    notes.restore_page(base + "/contact/")
+    assert db.one("SELECT 1 AS x FROM notes WHERE source_ref = ?", (base + "/contact/",)) is not None
+
+
+def test_run_update_reports_updated_and_builds_galaxy(site, fresh_db, monkeypatch, tmp_path):
+    import build
+    monkeypatch.setattr(build, "GRAPH_JS", str(tmp_path / "viewer" / "graph-data.js"))
+    monkeypatch.setattr(build, "NOTES_JSON", str(tmp_path / "data" / "notes.json"))
+    monkeypatch.setattr(build, "META_JSON", str(tmp_path / "data" / "meta.json"))
+    monkeypatch.setattr(webdata, "POLITE_DELAY", 0)
+    base, _ = site
+    db.set_settings({"site_url": base})
+    run_id = updater.run_update("manual", log=lambda *_: None)
+    run = db.one("SELECT * FROM runs WHERE id = ?", (run_id,))
+    assert run["status"] == "updated"
+    assert run["message"].startswith("Updated: 3 pages read, 3 new notes")
+    assert (tmp_path / "notes" / "website").is_dir()
+    assert (tmp_path / "viewer" / "graph-data.js").exists()
+
+
+def test_update_without_site_fails_cleanly(fresh_db):
+    run = db.one("SELECT * FROM runs WHERE id = ?", (updater.run_update(log=lambda *_: None),))
+    assert run["status"] == "failed" and "website address" in run["message"]
+
+
+def test_uploads_become_notes(fresh_db):
+    ids = notes.add_upload("prices.txt", b"Consultation fee is 800 rupees.\n\nFollow-up visits are free within 7 days.")
+    assert len(ids) == 1
+    n = notes.get_note(ids[0])
+    assert n["title"] == "prices" and "800 rupees" in n["body"]
+    big = ("A paragraph of text that keeps going. " * 40 + "\n\n") * 20
+    assert len(notes.add_upload("guide.md", big.encode())) > 1
+    assert len(notes.add_upload("prices.txt", b"Fee is now 900 rupees.")) == 1        # re-upload replaces
+    assert len(db.query("SELECT id FROM notes WHERE source_ref = 'prices.txt'")) == 1
+    try:
+        notes.add_upload("virus.exe", b"MZ")
+        assert False
+    except ValueError as e:
+        assert "Unsupported" in str(e)
+
+
+def test_schedule(fresh_db):
+    s = {**db.get_settings(), "schedule_mode": "daily", "schedule_time": "02:00"}
+    now = datetime.datetime(2026, 12, 1, 10, 0)
+    assert updater.last_due_time(s, now) == datetime.datetime(2026, 12, 1, 2, 0)
+    assert updater.next_due_time(s, now) == datetime.datetime(2026, 12, 2, 2, 0)
+    s.update(schedule_mode="weekly", schedule_weekday="0")   # Monday; 2026-12-01 is a Tuesday
+    assert updater.last_due_time(s, now) == datetime.datetime(2026, 11, 30, 2, 0)
+    assert updater.last_due_time({**s, "schedule_mode": "manual"}, now) is None
+
+
+def test_schedule_tick_runs_once_per_slot(fresh_db, monkeypatch):
+    started = []
+    monkeypatch.setattr(updater, "start_update", lambda trigger: started.append(trigger) or True)
+    now = datetime.datetime(2026, 12, 1, 10, 0)
+    db.set_settings({"site_url": "https://example.com", "schedule_mode": "daily", "schedule_time": "02:00",
+                     "schedule_set_at": str(datetime.datetime(2026, 11, 30, 9, 0).timestamp())})
+    assert updater.schedule_tick(now) is True
+    db.execute("INSERT INTO runs(trigger, status, started_at) VALUES('schedule', 'updated', ?)", (now.timestamp(),))
+    assert updater.schedule_tick(now + datetime.timedelta(minutes=5)) is False
+    # Saving a schedule after today's slot waits for tomorrow instead of running at once.
+    db.execute("DELETE FROM runs")
+    db.set_settings({"schedule_set_at": str(now.timestamp())})
+    assert updater.schedule_tick(now) is False

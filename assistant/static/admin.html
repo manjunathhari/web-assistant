@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Assistant admin</title>
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--ink:#0f172a;--mute:#64748b;--line:#e2e8f0;--blue:#2563eb;--red:#dc2626;--green:#16a34a;--soft:#eef2ff}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#111827;--ink:#e5e7eb;--mute:#94a3b8;--line:#1f2937;--soft:#1e1b4b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:17px;margin:0 auto 0 0}
+nav{display:flex;gap:4px;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--mute);cursor:pointer;font-size:14px}
+nav button.on{background:var(--soft);color:var(--blue);font-weight:600}
+main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
+.card h2{font-size:16px;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.stat{background:var(--bg);border-radius:10px;padding:12px}.stat b{display:block;font-size:24px}.stat span{color:var(--mute);font-size:13px}
+label{display:block;font-size:13px;color:var(--mute);margin:12px 0 4px}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
+textarea{min-height:320px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 16px}
+.btn{padding:9px 14px;border:0;border-radius:8px;background:var(--blue);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.btn.ghost{background:var(--bg);color:var(--ink);border:1px solid var(--line)}.btn.red{background:var(--red)}
+.btn:disabled{opacity:.5;cursor:default}
+.muted{color:var(--mute);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:12px;text-transform:uppercase}
+td.url{word-break:break-all;max-width:380px}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+.tag.ok,.tag.updated{color:var(--green)}.tag.error,.tag.failed{color:var(--red)}
+.banner{padding:12px 14px;border-radius:10px;margin-bottom:16px;font-weight:600}
+.banner.updated{background:#dcfce7;color:#14532d}.banner.failed{background:#fee2e2;color:#7f1d1d}.banner.running{background:#e0e7ff;color:#1e3a8a}
+.notes{display:grid;grid-template-columns:minmax(240px,340px) 1fr;gap:16px}
+@media (max-width:760px){.notes{grid-template-columns:1fr}}
+.list{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.item{padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer}.item:hover,.item.on{background:var(--soft)}
+.item small{display:block;color:var(--mute)}
+.chat{border:1px solid var(--line);border-radius:10px;padding:12px;min-height:200px;max-height:420px;overflow:auto;margin-bottom:10px}
+.chat .q{text-align:right;margin:6px 0}.chat .a{margin:6px 0;padding:8px 10px;background:var(--bg);border-radius:8px}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{background:var(--bg);padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.toast{position:fixed;right:20px;bottom:20px;background:#0f172a;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.3);display:none;max-width:360px}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
+.drop.over{border-color:var(--blue);color:var(--blue)}
+</style>
+</head>
+<body>
+<header><h1>Website assistant admin</h1><span class="muted" id="who"></span>
+  <a class="btn ghost" href="/admin/preview" target="_blank" rel="noopener">Preview orb</a>
+  <button class="btn ghost" id="logout">Log out</button></header>
+<nav id="tabs"></nav>
+<main>
+  <section id="overview">
+    <div id="banner"></div>
+    <div class="card"><h2>Knowledge</h2><div class="grid" id="stats"></div>
+      <p class="muted" id="readyMsg"></p>
+      <button class="btn" id="updateNow">Update notes now</button>
+      <span class="muted" id="nextRun" style="margin-left:10px"></span></div>
+    <div class="card"><h2>Update schedule</h2>
+      <p class="muted">Read the website again and refresh the notes automatically. Notes you edited are never overwritten, and notes you deleted are not brought back.</p>
+      <div class="row">
+        <div><label for="schedule_mode">How often</label><select id="schedule_mode" data-s>
+          <option value="manual">Only when I press "Update notes now"</option><option value="daily">Every day</option><option value="weekly">Every week</option></select></div>
+        <div><label for="schedule_weekday">Day (weekly)</label><select id="schedule_weekday" data-s>
+          <option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option>
+          <option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></div>
+        <div><label for="schedule_time">Time (server time)</label><input id="schedule_time" type="time" data-s></div>
+      </div><br><button class="btn" data-save>Save schedule</button></div>
+    <div class="card"><h2>Recent updates</h2><table><thead><tr><th>Started</th><th>How</th><th>Result</th><th>Message</th></tr></thead><tbody id="runs"></tbody></table></div>
+  </section>
+
+  <section id="pages">
+    <div class="card"><h2>Website pages</h2>
+      <p class="muted">Every page found on the website. Each good page becomes one note. Deleted notes show as "excluded" and can be restored.</p>
+      <input id="pageFilter" placeholder="Filter pages…"><br><br>
+      <div style="overflow:auto"><table><thead><tr><th>Page</th><th>Status</th><th>Text</th><th>Read</th><th>Note</th></tr></thead><tbody id="pageRows"></tbody></table></div></div>
+  </section>
+
+  <section id="notesTab">
+    <div class="notes">
+      <div><input id="noteSearch" placeholder="Search notes…"><br><br>
+        <button class="btn ghost" id="newNote" style="width:100%;margin-bottom:10px">+ New note</button>
+        <div class="list" id="noteList"></div></div>
+      <div class="card" id="editor"><p class="muted">Pick a note to review, edit or delete it.</p></div>
+    </div>
+  </section>
+
+  <section id="uploads">
+    <div class="card"><h2>Upload files</h2>
+      <p class="muted">Add brochures, FAQs, price lists or other documents. Text from each file becomes notes the assistant can answer from. Supported: PDF, Word (.docx), TXT, MD, HTML, CSV. Uploading a file with the same name replaces it.</p>
+      <div class="drop" id="drop">Drop files here, or <label style="display:inline;color:var(--blue);cursor:pointer;margin:0">choose files<input type="file" id="fileIn" multiple hidden accept=".pdf,.docx,.txt,.md,.html,.htm,.csv"></label></div>
+      <div id="uploadResult"></div></div>
+  </section>
+
+  <section id="settings">
+    <div class="card"><h2>Website</h2><div class="row">
+      <div><label for="site_url">Website address</label><input id="site_url" placeholder="https://example.com" data-s></div>
+      <div><label for="max_pages">Most pages to read</label><input id="max_pages" type="number" min="1" max="5000" data-s></div>
+      <div><label for="allowed_origins">Other sites allowed to show the orb (comma separated)</label><input id="allowed_origins" placeholder="https://other.example.com" data-s></div>
+    </div></div>
+    <div class="card"><h2>AI connection</h2><div class="row">
+      <div><label for="provider">AI provider</label><select id="provider" data-s><option value="anthropic">Claude (Anthropic)</option><option value="gemini">Gemini (Google)</option></select></div>
+      <div><label for="anthropic_api_key">Anthropic API key</label><input id="anthropic_api_key" type="password" autocomplete="off" placeholder="sk-ant-…" data-s></div>
+      <div><label for="anthropic_model">Claude model</label><input id="anthropic_model" data-s></div>
+      <div><label for="gemini_api_key">Gemini API key</label><input id="gemini_api_key" type="password" autocomplete="off" placeholder="AIza…" data-s></div>
+      <div><label for="gemini_model">Gemini model</label><input id="gemini_model" data-s></div>
+    </div><p class="muted">Keys are stored on this server only and never sent to visitors. Leave a key box as it is to keep the saved key.</p></div>
+    <div class="card"><h2>What visitors hear</h2><div class="row">
+      <div><label for="assistant_name">Assistant name</label><input id="assistant_name" data-s></div>
+      <div><label for="greeting">Greeting</label><input id="greeting" data-s></div>
+      <div><label for="appointment_url">Appointment booking link</label><input id="appointment_url" placeholder="https://example.com/contact" data-s></div>
+    </div><label for="appointment_text">When the answer isn't known, say</label><input id="appointment_text" data-s></div>
+    <button class="btn" data-save>Save settings</button>
+    <div class="card" style="margin-top:16px"><h2>Change password</h2><div class="row">
+      <div><label for="pwCur">Current password</label><input id="pwCur" type="password" autocomplete="current-password"></div>
+      <div><label for="pwNew">New password (10+ characters)</label><input id="pwNew" type="password" autocomplete="new-password"></div>
+    </div><br><button class="btn ghost" id="pwSave">Change password</button></div>
+  </section>
+
+  <section id="test">
+    <div class="card"><h2>Test the assistant</h2><p class="muted">Ask a question the way a visitor would. You'll also see which notes it used.</p>
+      <div class="chat" id="chat"></div>
+      <form id="testForm" style="display:flex;gap:8px"><input id="testQ" placeholder="Ask a question…"><button class="btn">Ask</button></form></div>
+  </section>
+
+  <section id="install">
+    <div class="card"><h2>Put the orb on your website</h2>
+      <p>Paste this line into your website, just before <code>&lt;/body&gt;</code>. On WordPress, use a header/footer code plugin or your theme's footer.</p>
+      <pre id="snippet"></pre>
+      <p class="muted">The website must use https so the visitor's microphone works. Visitors only ever see the orb.</p></div>
+    <div class="card"><h2>Knowledge Galaxy</h2><p class="muted" id="galaxyMsg"></p>
+      <button class="btn ghost" id="rebuild">Rebuild galaxy from notes</button></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const TABS = [["overview", "Overview"], ["pages", "Pages"], ["notesTab", "Notes"], ["uploads", "Uploads"],
+              ["settings", "Settings"], ["test", "Test"], ["install", "Install"]];
+let settings = {}, watching = false, currentNote = null;
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(k ?? ""));
+  return e;
+}
+async function api(path, opts = {}) {
+  const headers = {"X-Admin": "1", ...(opts.body && !(opts.body instanceof FormData) ? {"Content-Type": "application/json"} : {})};
+  const r = await fetch("/admin/api/" + path, {...opts, headers,
+    body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body});
+  if (r.status === 401) { location.href = "/admin/login"; throw new Error("login"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || ("Error " + r.status));
+  return j;
+}
+function toast(msg, ms = 4000) { const t = $("toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms); }
+const when = (ts) => ts ? new Date(ts * 1000).toLocaleString() : "";
+
+// ---------------- tabs
+for (const [id, name] of TABS) {
+  $("tabs").append(el("button", {"data-tab": id, onclick: () => show(id)}, name));
+}
+function show(id) {
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === id));
+  try { localStorage.setItem("tab", id); } catch (e) {}
+  ({overview: loadStatus, pages: loadPages, notesTab: loadNotes, settings: loadSettings, install: loadInstall})[id]?.();
+}
+
+// ---------------- settings
+async function loadSettings() {
+  settings = await api("settings");
+  $("who").textContent = "Logged in as " + settings.user;
+  document.querySelectorAll("[data-s]").forEach(i => { i.value = settings[i.id] ?? ""; });
+}
+document.querySelectorAll("[data-save]").forEach(b => b.onclick = async () => {
+  const body = {};
+  document.querySelectorAll("[data-s]").forEach(i => body[i.id] = i.value);
+  try { await api("settings", {method: "POST", body}); toast("Saved"); await loadSettings(); loadStatus(); }
+  catch (e) { toast(e.message); }
+});
+$("pwSave").onclick = async () => {
+  try { await api("password", {method: "POST", body: {current: $("pwCur").value, new: $("pwNew").value}});
+        $("pwCur").value = $("pwNew").value = ""; toast("Password changed"); }
+  catch (e) { toast(e.message); }
+};
+
+// ---------------- overview, updates, completion message
+async function loadStatus() {
+  const s = await api("status");
+  const c = s.counts;
+  $("stats").replaceChildren(...[["pages", "Website pages"], ["notes", "Notes"], ["uploads", "Uploaded files"]]
+    .map(([k, label]) => el("div", {class: "stat"}, el("b", {}, String(c[k])), el("span", {}, label))));
+  $("readyMsg").textContent = s.ready ? "" : "The AI key isn't set yet. Add it under Settings so the orb can answer.";
+  $("nextRun").textContent = s.next_run ? "Next scheduled update: " + s.next_run.replace("T", " ") : "No schedule set";
+  $("updateNow").disabled = s.running;
+  const b = $("banner"), r = s.last_run;
+  b.replaceChildren();
+  if (s.running) b.append(el("div", {class: "banner running"}, "Updating… reading the website and refreshing notes."));
+  else if (r) b.append(el("div", {class: "banner " + r.status}, (r.status === "updated" ? "✓ " : "✗ ") + r.message + "  (" + when(r.finished_at) + ")"));
+  const runs = await api("runs");
+  $("runs").replaceChildren(...runs.map(x => el("tr", {}, el("td", {}, when(x.started_at)), el("td", {}, x.trigger),
+    el("td", {}, el("span", {class: "tag " + x.status}, x.status)), el("td", {}, x.message))));
+  if (s.running && !watching) watch();
+  return s;
+}
+async function watch() {
+  watching = true;
+  while (true) {
+    await new Promise(r => setTimeout(r, 3000));
+    const s = await api("status").catch(() => null);
+    if (s && !s.running) {
+      watching = false;
+      await loadStatus();
+      const r = s.last_run;
+      if (r) toast((r.status === "updated" ? "✓ " : "✗ ") + r.message, 10000);
+      return;
+    }
+  }
+}
+$("updateNow").onclick = async () => {
+  try { await api("update", {method: "POST"}); toast("Update started"); await loadStatus(); watch(); }
+  catch (e) { toast(e.message); }
+};
+
+// ---------------- pages
+let pageData = [];
+async function loadPages() { pageData = await api("pages"); drawPages(); }
+function drawPages() {
+  const f = $("pageFilter").value.toLowerCase();
+  $("pageRows").replaceChildren(...pageData.filter(p => !f || (p.url + p.title).toLowerCase().includes(f)).map(p => {
+    const note = p.excluded ? el("button", {class: "btn ghost", onclick: async () => { await api("pages/restore", {method: "POST", body: {url: p.url}}); toast("Restored"); loadPages(); }}, "Restore")
+      : p.note_id ? el("a", {href: "#", onclick: (e) => { e.preventDefault(); show("notesTab"); openNote(p.note_id); }}, "Open note") : el("span", {class: "muted"}, "—");
+    return el("tr", {}, el("td", {class: "url"}, el("div", {}, p.title || ""), el("small", {class: "muted"}, p.url)),
+      el("td", {}, el("span", {class: "tag " + (p.excluded ? "" : p.status)}, p.excluded ? "excluded" : p.status), p.error ? el("div", {class: "muted"}, p.error) : ""),
+      el("td", {}, (p.chars || 0) + " chars"), el("td", {}, when(p.fetched_at)), el("td", {}, note));
+  }));
+}
+$("pageFilter").oninput = drawPages;
+
+// ---------------- notes: review, edit, delete, add
+async function loadNotes() {
+  const list = await api("notes?search=" + encodeURIComponent($("noteSearch").value));
+  $("noteList").replaceChildren(...list.map(n => el("div", {class: "item" + (n.id === currentNote ? " on" : ""), onclick: () => openNote(n.id)},
+    n.title, el("small", {}, ({page: "Website", upload: "Upload", manual: "Owner"})[n.source] + (n.edited ? " · edited" : "") + " · " + n.chars + " chars"))));
+  if (!list.length) $("noteList").append(el("div", {class: "item muted"}, "No notes yet. Set the website in Settings and press Update."));
+}
+let searchTimer; $("noteSearch").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadNotes, 250); };
+async function openNote(id) {
+  const n = await api("notes/" + id);
+  currentNote = id;
+  const title = el("input", {value: n.title}), body = el("textarea", {});
+  body.value = n.body;
+  const src = n.source === "page" ? el("a", {href: n.source_ref, target: "_blank", rel: "noopener"}, n.source_ref) : n.source_ref || "Written by owner";
+  $("editor").replaceChildren(
+    el("h2", {}, "Edit note"), el("div", {class: "muted"}, "Source: ", src, " · updated " + when(n.updated_at) + (n.edited ? " · edited by you (updates won't overwrite it)" : "")),
+    el("label", {}, "Title"), title, el("label", {}, "Text"), body, el("br"),
+    el("div", {style: "display:flex;gap:8px;flex-wrap:wrap"},
+      el("button", {class: "btn", onclick: async () => { await api("notes/" + id, {method: "PUT", body: {title: title.value, body: body.value}}); toast("Note saved"); loadNotes(); }}, "Save"),
+      el("button", {class: "btn red", onclick: async () => {
+        if (!confirm("Delete this note? " + (n.source === "page" ? "Updates won't recreate it (you can restore it from Pages)." : ""))) return;
+        await api("notes/" + id, {method: "DELETE"}); currentNote = null; toast("Note deleted");
+        $("editor").replaceChildren(el("p", {class: "muted"}, "Note deleted.")); loadNotes(); }}, "Delete")));
+  loadNotes();
+}
+$("newNote").onclick = async () => {
+  const r = await api("notes", {method: "POST", body: {title: "New note", body: ""}});
+  await loadNotes(); openNote(r.id);
+};
+
+// ---------------- uploads
+async function uploadFiles(files) {
+  if (!files.length) return;
+  const fd = new FormData();
+  for (const f of files) fd.append("files", f);
+  $("uploadResult").replaceChildren(el("p", {class: "muted"}, "Uploading…"));
+  try {
+    const r = await api("upload", {method: "POST", body: fd});
+    $("uploadResult").replaceChildren(...r.results.map(x => el("p", {}, (x.ok ? "✓ " : "✗ ") + x.file + ": " + (x.ok ? x.notes + " note(s) added" : x.error))));
+  } catch (e) { $("uploadResult").replaceChildren(el("p", {}, "✗ " + e.message)); }
+}
+$("fileIn").onchange = (e) => uploadFiles(e.target.files);
+const drop = $("drop");
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); uploadFiles(e.dataTransfer.files); };
+
+// ---------------- test chat
+let testHistory = [];
+$("testForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $("testQ").value.trim(); if (!q) return;
+  $("testQ").value = "";
+  $("chat").append(el("div", {class: "q"}, q));
+  const box = el("div", {class: "a"}, "Thinking…"); $("chat").append(box);
+  try {
+    const r = await api("test-ask", {method: "POST", body: {question: q, history: testHistory.slice(-4)}});
+    testHistory.push({q, a: r.answer});
+    box.replaceChildren(r.answer, el("div", {class: "muted"},
+      r.setup_error ? "Setup problem: " + r.setup_error :
+      r.intent === "not_covered" ? "Not in the notes, so an appointment was offered." :
+      r.source_titles?.length ? "Used: " + r.source_titles.join(", ") : r.intent));
+  } catch (err) { box.textContent = "Error: " + err.message; }
+  $("chat").scrollTop = $("chat").scrollHeight;
+};
+
+// ---------------- install & galaxy
+async function loadInstall() {
+  $("snippet").textContent = '<script src="' + location.origin + '/widget.js" defer><\/script>';
+  const s = await api("status");
+  $("galaxyMsg").replaceChildren(s.galaxy ? el("a", {href: "/admin/galaxy/index.html", target: "_blank", rel: "noopener"}, "Open the Knowledge Galaxy")
+    : "The galaxy viewer file (viewer/index.html) isn't on the server yet. The notes are still exported to the notes/ folder.");
+}
+$("rebuild").onclick = async () => { try { const r = await api("rebuild-galaxy", {method: "POST"}); toast("Galaxy rebuilt from " + r.notes + " notes"); } catch (e) { toast(e.message); } };
+
+$("logout").onclick = async () => { await api("logout", {method: "POST"}); location.href = "/admin/login"; };
+
+let start = "overview"; try { start = localStorage.getItem("tab") || start; } catch (e) {}
+loadSettings().then(() => show(TABS.some(t => t[0] === start) ? start : "overview"));
+</script>
+</body>
+</html>

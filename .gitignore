@@ -8,3 +8,8 @@ viewer/graph-data.js
 __pycache__/
 *.pyc
 .env
+notes.tmp/
+data/setup-code.txt
+.pytest_cache/
+# Made by the assistant from website pages
+notes/
