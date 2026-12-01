@@ -227,3 +227,41 @@ def test_orb_graph_is_public_without_note_text(client):
     assert "12345" not in r.text and "999" not in r.text and "prices" not in r.text
     labels = {n["group"]: n["label"] for n in r.json()["nodes"]}
     assert labels == {"website": "Knee surgery", "files": ""}
+
+
+def test_owner_instructions_reach_the_model_and_aria_is_default(client, monkeypatch):
+    from assistant import brain, db, notes
+    seen = {}
+    def fake(s, system, hist, user):
+        seen["system"] = system
+        return {"intent": "not_covered", "answer": "I couldn't find that. Would you like to book an appointment?", "sources": []}
+    monkeypatch.setitem(brain.PROVIDERS, "anthropic", fake)
+    notes.add_note("Knee", "Robotic knee surgery.", "page", "https://x.test/knee/")
+    assert client.get("/api/config").json()["name"] == "Aria"
+    r = client.post("/api/ask", json={"question": "Do you treat migraines?"}).json()
+    assert "concerned doctor" in seen["system"] and "robotic surgery" in seen["system"]
+    assert r["answer"].count("ppointment") == 1   # no second appointment offer tacked on
+    db.set_settings({"assistant_instructions": "Always say hello in Kannada."})
+    client.post("/api/ask", json={"question": "Knee?"})
+    assert "Kannada" in seen["system"] and "concerned doctor" not in seen["system"]
+
+
+def test_aria_switch_keeps_the_owners_own_name(fresh_db):
+    from assistant import db
+    db.execute("INSERT INTO settings(key, value) VALUES('assistant_name', 'Dr Rao Bot')")
+    db.execute("INSERT INTO settings(key, value) VALUES('greeting', 'How may I help you?')")
+    db.apply_aria_once()
+    s = db.get_settings()
+    assert s["assistant_name"] == "Dr Rao Bot" and s["greeting"] == "How may I help you?"
+
+
+def test_aria_switch_renames_a_default_install_once(fresh_db):
+    from assistant import db
+    db.execute("INSERT INTO settings(key, value) VALUES('assistant_name', 'Assistant')")
+    db.execute("INSERT INTO settings(key, value) VALUES('greeting', 'How may I help you?')")
+    db.apply_aria_once()
+    s = db.get_settings()
+    assert s["assistant_name"] == "Aria" and s["greeting"].startswith("Hello, I'm Aria")
+    db.set_settings({"assistant_name": "Assistant"})
+    db.apply_aria_once()   # runs only once: the owner's later choice stays
+    assert db.get_settings()["assistant_name"] == "Assistant"

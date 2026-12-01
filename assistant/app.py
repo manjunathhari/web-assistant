@@ -164,7 +164,8 @@ def answer_question(body):
     if result["intent"] == "not_covered":
         result["appointment_text"] = s["appointment_text"]
         result["appointment_url"] = s["appointment_url"]
-        if s["appointment_text"] and s["appointment_text"] not in result["answer"]:
+        if (s["appointment_text"] and s["appointment_text"] not in result["answer"]
+                and "appointment" not in result["answer"].lower()):   # the answer already offers one
             result["answer"] = result["answer"].rstrip() + " " + s["appointment_text"]
     return result
 
@@ -346,7 +347,7 @@ async def save_settings(request: Request):
                 check_service_account(v)
         elif k in CHOICE_FIELDS and v not in CHOICE_FIELDS[k]:
             raise HTTPException(400, f"Unknown value for {k}.")
-        elif len(v) > 2000:
+        elif len(v) > (6000 if k == "assistant_instructions" else 2000):
             raise HTTPException(400, f"{k} is too long.")
         values[k] = v
     if any(values.get(k, old[k]) != old[k] for k in ("schedule_mode", "schedule_time", "schedule_weekday")):
@@ -515,6 +516,7 @@ def startup():
     os.umask(0o077)   # files this server creates (database, keys, notes) are private to its user
     db.connect()
     db.encrypt_old_secrets()
+    db.apply_aria_once()
     auth.secret_key()
     code = auth.setup_code()
     if code:

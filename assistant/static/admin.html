@@ -152,7 +152,9 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <div><label for="assistant_name">Assistant name</label><input id="assistant_name" data-s></div>
       <div><label for="greeting">Greeting</label><input id="greeting" data-s></div>
       <div><label for="appointment_url">Appointment booking link</label><input id="appointment_url" placeholder="https://example.com/contact" data-s></div>
-    </div><label for="appointment_text">When the answer isn't known, say</label><input id="appointment_text" data-s></div>
+    </div><label for="appointment_text">When the answer isn't known, say</label><input id="appointment_text" data-s>
+    <label for="assistant_instructions" style="margin-top:10px;display:block">Instructions for the assistant (its prompt)</label>
+    <textarea id="assistant_instructions" maxlength="6000" style="min-height:200px;font-family:inherit;font-size:14px" data-s></textarea></div>
     <button class="btn" data-save>Save settings</button>
     <div class="card" style="margin-top:16px"><h2>Change password</h2><div class="row">
       <div><label for="pwCur">Current password</label><input id="pwCur" type="password" autocomplete="current-password"></div>
