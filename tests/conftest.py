@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["NO_SCHEDULER"] = "1"
+os.environ["ALLOW_PRIVATE_SITES"] = "1"   # the test website runs on 127.0.0.1
 
 SITE = {
     "/index.html": "<html><head><title>Home | Demo Clinic</title></head><body><nav>Menu Home About</nav>"
@@ -49,7 +50,8 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture()
 def fresh_db(tmp_path, monkeypatch):
-    from assistant import db, notes
+    from assistant import db, notes, secrets_store
+    secrets_store.reset()
     db.connect(str(tmp_path / "test.db"))
     monkeypatch.setattr(notes, "NOTES_DIR", str(tmp_path / "notes"))
     monkeypatch.setattr(notes.export_galaxy, "__defaults__", (str(tmp_path / "notes"),))

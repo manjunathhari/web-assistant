@@ -1,4 +1,6 @@
 """Admin login wall, settings, notes API, and the public orb API."""
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -61,15 +63,70 @@ def test_admin_writes_need_header(client):
     assert client.post("/admin/api/settings", json={"greeting": "Hi"}).status_code == 403
 
 
-def test_keys_are_masked_and_kept(client):
+def test_keys_never_leave_the_server(client):
     login(client)
-    client.post("/admin/api/settings", json={"anthropic_api_key": "sk-ant-secret-1234", "site_url": "https://example.com"}, headers=H)
-    s = client.get("/admin/api/settings").json()
-    assert s["anthropic_api_key"].endswith("1234") and "secret" not in s["anthropic_api_key"]
-    assert "secret_key" not in s
-    client.post("/admin/api/settings", json={"anthropic_api_key": s["anthropic_api_key"], "greeting": "Hello"}, headers=H)
+    keys = {"anthropic_api_key": "sk-ant-secret-1234", "openai_api_key": "sk-proj-openai-5678",
+            "gemini_api_key": "AIzaGeminiKeyValue0000000000009999", "vertex_api_key": "AIzaVertexKeyValue000000000000777"}
+    client.post("/admin/api/settings", json={**keys, "site_url": "https://example.com"}, headers=H)
+    r = client.get("/admin/api/settings")
+    for v in keys.values():
+        assert v not in r.text and v[:-4] not in r.text
+    s = r.json()
+    assert s["key_hints"]["anthropic_api_key"] == "saved, ends …1234"
+    assert "secret_key" not in s and "anthropic_api_key" not in s
+    client.post("/admin/api/settings", json={"anthropic_api_key": "", "greeting": "Hello"}, headers=H)   # blank keeps it
     assert db.get_setting("anthropic_api_key") == "sk-ant-secret-1234"
-    assert "secret" not in client.get("/api/config").text
+    for path in ["/api/config", "/widget.js", "/admin/api/status"]:
+        assert "secret" not in client.get(path).text
+    client.post("/admin/api/clear-key", json={"which": "openai_api_key"}, headers=H)
+    assert db.get_setting("openai_api_key") == ""
+
+
+def test_keys_are_encrypted_on_disk(client):
+    login(client)
+    client.post("/admin/api/settings", json={"anthropic_api_key": "sk-ant-secret-1234"}, headers=H)
+    raw = db.one("SELECT value FROM settings WHERE key = 'anthropic_api_key'")["value"]
+    assert raw.startswith("enc:v1:") and "secret" not in raw
+    with open(db.DB_PATH, "rb") as f:
+        assert b"sk-ant-secret" not in f.read()
+
+
+def test_old_plain_keys_get_encrypted(client):
+    db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('gemini_api_key', 'AIzaPlainOldKey00000000000000000')")
+    db.encrypt_old_secrets()
+    assert db.one("SELECT value FROM settings WHERE key = 'gemini_api_key'")["value"].startswith("enc:v1:")
+    assert db.get_setting("gemini_api_key") == "AIzaPlainOldKey00000000000000000"
+
+
+def test_settings_validation(client):
+    login(client)
+    assert client.post("/admin/api/settings", json={"provider": "evil"}, headers=H).status_code == 400
+    assert client.post("/admin/api/settings", json={"anthropic_effort": "turbo"}, headers=H).status_code == 400
+    assert client.post("/admin/api/settings", json={"vertex_service_account": "not json"}, headers=H).status_code == 400
+    sa = '{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----", "project_id": "p"}'
+    assert client.post("/admin/api/settings", json={"provider": "vertex", "vertex_auth": "service_account",
+                                                   "vertex_service_account": sa}, headers=H).status_code == 200
+    s = client.get("/admin/api/settings").json()
+    assert s["key_hints"]["vertex_service_account"] == "saved" and "PRIVATE" not in str(s)
+    assert set(s["choices"]) == {"anthropic", "openai", "gemini", "vertex"}
+
+
+def test_password_change_ends_other_sessions(client):
+    login(client)
+    other = TestClient(appmod.app, base_url="https://testserver")
+    other.cookies.set(auth.COOKIE, client.cookies.get(auth.COOKIE), path="/admin")
+    assert other.get("/admin/api/settings").status_code == 200
+    r = client.post("/admin/api/password", json={"current": "correct horse", "new": "new battery staple"}, headers=H)
+    assert r.status_code == 200
+    assert client.get("/admin/api/settings").status_code == 200      # this browser stays logged in
+    assert other.get("/admin/api/settings").status_code == 401       # the old session is gone
+
+
+def test_admin_security_headers(client):
+    r = client.get("/admin/login")
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "max-age" in r.headers["strict-transport-security"]
 
 
 def test_notes_crud_and_upload(client):
@@ -96,7 +153,7 @@ def test_orb_answers_and_offers_appointment(client, monkeypatch):
         if "hours" in user.lower() or "open" in user.lower():
             return {"intent": "answer", "answer": "We're open Monday to Saturday, 9 to 6.", "sources": [nid]}
         return {"intent": "not_covered", "answer": "I don't have that information.", "sources": []}
-    monkeypatch.setattr(brain, "ask_anthropic", fake)
+    monkeypatch.setitem(brain.PROVIDERS, "anthropic", fake)
 
     r = client.post("/api/ask", json={"question": "When are you open?"}, headers={"Origin": "https://clinic.example"})
     assert r.status_code == 200
@@ -118,6 +175,17 @@ def test_orb_cors_only_for_the_owners_site(client):
     assert "access-control-allow-origin" not in bad.headers
 
 
+def test_provider_errors_are_scrubbed(client, monkeypatch):
+    db.set_settings({"openai_api_key": "sk-proj-verysecretvalue", "provider": "openai"})
+
+    def leaky(s, *a):
+        raise brain.BrainError("bad key sk-proj-verysecretvalue and AIzaSomeOtherGoogleKey123456789")
+    monkeypatch.setitem(brain.PROVIDERS, "openai", leaky)
+    login(client)
+    r = client.post("/admin/api/test-ask", json={"question": "hi"}, headers=H).text
+    assert "verysecret" not in r and "AIzaSome" not in r and "[hidden]" in r
+
+
 def test_setup_problem_is_hidden_from_visitors(client):
     db.set_settings({"anthropic_api_key": ""})
     r = client.post("/api/ask", json={"question": "hello"}).json()
@@ -133,3 +201,18 @@ def test_ask_rate_limit(client, monkeypatch):
 def test_widget_is_public(client):
     r = client.get("/widget.js")
     assert r.status_code == 200 and "attachShadow" in r.text
+
+
+def test_oversized_requests_are_refused(client):
+    r = client.post("/api/ask", content=b"x" * (appmod.MAX_REQUEST + 1), headers={"Content-Type": "application/json"})
+    assert r.status_code == 413
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX file modes; chmod 0600 can't apply there")
+def test_database_and_key_files_are_private(client):
+    import stat
+    from assistant import secrets_store
+    login(client)
+    client.post("/admin/api/settings", json={"anthropic_api_key": "sk-ant-x1234"}, headers=H)
+    for path in [db.DB_PATH, secrets_store.key_path()]:
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path

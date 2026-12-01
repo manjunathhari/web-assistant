@@ -25,11 +25,19 @@ _fail_lock = threading.Lock()
 _setup_code = None
 
 
+_secret_cache = {}
+
+
 def secret_key():
+    """The session-signing key (kept encrypted in the database, cached in memory)."""
+    k = _secret_cache.get(db.DB_PATH)
+    if k:
+        return k
     k = db.get_setting("secret_key")
     if not k:
         k = secrets.token_hex(32)
         db.set_settings({"secret_key": k})
+    _secret_cache[db.DB_PATH] = k
     return k
 
 
@@ -75,7 +83,8 @@ def setup_code():
         _setup_code = secrets.token_hex(4).upper()
         try:
             os.makedirs(os.path.dirname(SETUP_CODE_PATH), exist_ok=True)
-            with open(SETUP_CODE_PATH, "w") as f:
+            fd = os.open(SETUP_CODE_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
                 f.write(_setup_code + "\n")
         except OSError:
             pass
@@ -101,9 +110,15 @@ def _sign(payload):
     return hmac.new(secret_key().encode(), payload.encode(), hashlib.sha256).hexdigest()
 
 
+def _pw_stamp(username):
+    """Changes whenever the password changes, so old sessions stop working."""
+    row = db.one("SELECT pw_hash FROM admins WHERE username = ?", (username,))
+    return hashlib.sha256(row["pw_hash"].encode()).hexdigest()[:16] if row else None
+
+
 def make_session(username):
     exp = int(time.time()) + SESSION_HOURS * 3600
-    payload = base64.urlsafe_b64encode(f"{username}|{exp}".encode()).decode()
+    payload = base64.urlsafe_b64encode(f"{username}|{exp}|{_pw_stamp(username)}".encode()).decode()
     return f"{payload}.{_sign(payload)}"
 
 
@@ -113,10 +128,11 @@ def read_session(token):
         payload, sig = (token or "").rsplit(".", 1)
         if not hmac.compare_digest(sig, _sign(payload)):
             return None
-        username, exp = base64.urlsafe_b64decode(payload).decode().rsplit("|", 1)
+        username, exp, stamp = base64.urlsafe_b64decode(payload).decode().rsplit("|", 2)
         if int(exp) < time.time():
             return None
-        return username if db.one("SELECT 1 AS x FROM admins WHERE username = ?", (username,)) else None
+        current = _pw_stamp(username)
+        return username if current and hmac.compare_digest(stamp, current) else None
     except (ValueError, UnicodeDecodeError):
         return None
 

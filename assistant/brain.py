@@ -1,15 +1,20 @@
 """The brain: find the right notes for a visitor's question and ask the AI to answer from them.
 
-Providers: Anthropic (Claude) or Google Gemini, chosen by the owner in Settings.
+Providers, chosen by the owner in Settings, each called through its official Python SDK:
+  anthropic  Claude (Opus, Sonnet, Haiku, Fable) via the Anthropic Messages API, with effort
+  openai     OpenAI models via the Responses API, with reasoning effort
+  gemini     Gemini via the Gemini API (Google AI Studio key), with thinking level
+  vertex     Gemini on Google Cloud Vertex AI (API key or service account), with thinking level
+API keys stay on the server; any error text is scrubbed of keys before anyone sees it.
 The answer is short and spoken aloud. If the notes don't cover the question, the
 assistant says so and the visitor is offered an appointment.
 """
+import html
 import json
 import re
-import urllib.error
-import urllib.request
 
 from . import db
+from .secrets_store import redact
 
 TOP_K = 6
 TITLE_WEIGHT = 5
@@ -80,7 +85,7 @@ def find_notes(question, k=TOP_K):
 def notes_block(found):
     if not found:
         return "(no website notes matched this question)"
-    return "\n\n".join(f'<note id="{n["id"]}" title="{n["title"]}">\n{n["body"][:NOTE_CHARS].strip()}\n</note>'
+    return "\n\n".join(f'<note id="{n["id"]}" title="{html.escape(n["title"])}">\n{n["body"][:NOTE_CHARS].strip()}\n</note>'
                        for n in found)
 
 
@@ -104,10 +109,11 @@ def ask(question, history=None):
     system = RULES.format(site=s["site_url"] or "this website", name=s["assistant_name"] or "Assistant")
     user = f"<notes>\n{notes_block(found)}\n</notes>\n\nVisitor's question: {question}"
 
-    if s["provider"] == "gemini":
-        parsed = ask_gemini(s, system, hist, user)
-    else:
-        parsed = ask_anthropic(s, system, hist, user)
+    provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
+    try:
+        parsed = provider(s, system, hist, user)
+    except BrainError as e:
+        raise BrainError(redact(e, [s[k] for k in db.SECRET_SETTINGS]))
 
     intent = parsed.get("intent")
     if intent not in ("answer", "small_talk", "not_covered"):
@@ -129,7 +135,13 @@ def parse_json(text):
         return {"intent": "not_covered", "answer": text, "sources": []}
 
 
-# ---------------------------------------------------------------- Anthropic
+# ---------------------------------------------------------------- Claude (Anthropic)
+CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
+CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
+# Models that support server-side refusal fallbacks (Haiku has none).
+CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
+
+
 def ask_anthropic(s, system, hist, user):
     key = s["anthropic_api_key"].strip()
     if not key:
@@ -138,25 +150,31 @@ def ask_anthropic(s, system, hist, user):
         import anthropic
     except ImportError:
         raise BrainError("The anthropic package isn't installed: pip install anthropic")
+    model = s["anthropic_model"].strip() or CLAUDE_MODELS[0]
+    effort = s["anthropic_effort"] if s["anthropic_effort"] in CLAUDE_EFFORTS else "low"
     messages = []
     for q, a in hist:
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
     messages.append({"role": "user", "content": user})
-    client = anthropic.Anthropic(api_key=key)
+    client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
+    params = dict(model=model, max_tokens=MAX_TOKENS, system=system, messages=messages,
+                  output_config={"effort": effort, "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}})
     try:
-        resp = client.beta.messages.create(
-            model=s["anthropic_model"] or "claude-opus-5-5",
-            max_tokens=MAX_TOKENS,
-            system=system,
-            messages=messages,
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        )
+        if model in CLAUDE_FALLBACK_MODELS:
+            # If a safety classifier declines, the API retries on a suitable fallback model.
+            resp = client.beta.messages.create(**params, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        else:
+            resp = client.messages.create(**params)
     except anthropic.AuthenticationError:
         raise BrainError("Anthropic rejected the API key. Check it in Admin > Settings.")
     except (anthropic.PermissionDeniedError, anthropic.NotFoundError):
-        raise BrainError(f"This key can't use model {s['anthropic_model']}. Check the model in Settings.")
+        raise BrainError(f"This key can't use model {model}. Pick another model in Settings.")
+    except anthropic.BadRequestError as e:
+        raise BrainError(f"Anthropic didn't accept the request (check model and effort): {getattr(e, 'message', e)}")
+    except anthropic.RateLimitError:
+        raise BrainError("Anthropic rate limit reached. Try again in a moment.")
+    except anthropic.APIConnectionError:
+        raise BrainError("Couldn't reach Anthropic.")
     except anthropic.APIError as e:
         raise BrainError(f"Anthropic API error: {getattr(e, 'message', e)}")
     if resp.stop_reason == "refusal":
@@ -164,58 +182,146 @@ def ask_anthropic(s, system, hist, user):
     return parse_json("".join(b.text for b in resp.content if getattr(b, "type", "") == "text"))
 
 
-# ---------------------------------------------------------------- Gemini
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+# ---------------------------------------------------------------- OpenAI (Responses API)
+OPENAI_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
+OPENAI_EFFORTS = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
-def gemini_schema(sch):
-    """Gemini's responseSchema uses upper-case type names and no additionalProperties."""
-    out = {}
-    for k, v in sch.items():
-        if k == "additionalProperties":
-            continue
-        if k == "type":
-            out[k] = v.upper()
-        elif k == "properties":
-            out[k] = {name: gemini_schema(p) for name, p in v.items()}
-        elif k == "items":
-            out[k] = gemini_schema(v)
-        else:
-            out[k] = v
-    return out
+def ask_openai(s, system, hist, user):
+    key = s["openai_api_key"].strip()
+    if not key:
+        raise BrainError("No OpenAI API key. Add it in Admin > Settings.")
+    try:
+        import openai
+    except ImportError:
+        raise BrainError("The openai package isn't installed: pip install openai")
+    model = s["openai_model"].strip() or OPENAI_MODELS[0]
+    items = []
+    for q, a in hist:
+        items += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+    items.append({"role": "user", "content": user})
+    params = dict(
+        model=model, instructions=system, input=items, max_output_tokens=MAX_TOKENS,
+        store=False,   # don't keep visitor conversations on OpenAI's side
+        text={"format": {"type": "json_schema", "name": "answer", "schema": ANSWER_SCHEMA, "strict": True}},
+    )
+    effort = s["openai_effort"]
+    if effort in OPENAI_EFFORTS and effort != "default":
+        params["reasoning"] = {"effort": effort}
+    client = openai.OpenAI(api_key=key, max_retries=2, timeout=60)
+    try:
+        resp = client.responses.create(**params)
+    except openai.AuthenticationError:
+        raise BrainError("OpenAI rejected the API key. Check it in Admin > Settings.")
+    except (openai.PermissionDeniedError, openai.NotFoundError):
+        raise BrainError(f"This key can't use model {model}. Pick another model in Settings.")
+    except openai.BadRequestError as e:
+        raise BrainError(f"OpenAI didn't accept the request (check model and effort): {getattr(e, 'message', e)}")
+    except openai.RateLimitError:
+        raise BrainError("OpenAI rate limit or quota reached.")
+    except openai.APIConnectionError:
+        raise BrainError("Couldn't reach OpenAI.")
+    except openai.APIError as e:
+        raise BrainError(f"OpenAI API error: {getattr(e, 'message', e)}")
+    for item in resp.output or []:
+        for part in getattr(item, "content", None) or []:
+            if getattr(part, "type", "") == "refusal":
+                return {"intent": "not_covered", "answer": "I'm not able to help with that one.", "sources": []}
+    return parse_json(resp.output_text)
+
+
+# ---------------------------------------------------------------- Gemini and Google Cloud (google-genai SDK)
+GEMINI_MODELS = ["gemini-3.8-flash", "gemini-4-argon", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]
+GEMINI_THINKING = ["default", "minimal", "low", "medium", "high", "xhigh"]
+
+
+def _genai_config(thinking, system):
+    from google.genai import types
+    cfg = dict(system_instruction=system, max_output_tokens=MAX_TOKENS,
+               response_mime_type="application/json", response_json_schema=ANSWER_SCHEMA)
+    if thinking in GEMINI_THINKING and thinking != "default":
+        cfg["thinking_config"] = types.ThinkingConfig(thinking_level=thinking.upper())
+    return types.GenerateContentConfig(**cfg)
+
+
+def _genai_call(client, model, thinking, system, hist, user, label):
+    from google.genai import errors, types
+    contents = []
+    for q, a in hist:
+        contents += [types.Content(role="user", parts=[types.Part(text=q)]),
+                     types.Content(role="model", parts=[types.Part(text=a)])]
+    contents.append(types.Content(role="user", parts=[types.Part(text=user)]))
+    try:
+        resp = client.models.generate_content(model=model, contents=contents, config=_genai_config(thinking, system))
+    except errors.ClientError as e:
+        if e.code in (401, 403) or "api key" in str(e.message or "").lower():
+            raise BrainError(f"{label} rejected the credentials or this model isn't enabled. Check Settings.")
+        if e.code == 404:
+            raise BrainError(f"{label} doesn't know model {model}. Pick another model in Settings.")
+        if e.code == 429:
+            raise BrainError(f"{label} rate limit or quota reached.")
+        raise BrainError(f"{label} didn't accept the request (check model and thinking level): {e.message}")
+    except errors.APIError as e:
+        raise BrainError(f"{label} API error: {e.message}")
+    except Exception as e:   # network problems surface as httpx errors
+        raise BrainError(f"Couldn't reach {label}: {type(e).__name__}")
+    try:
+        text = resp.text
+    except ValueError:
+        text = None
+    if not text:
+        return {"intent": "not_covered", "answer": "I'm not able to help with that one.", "sources": []}
+    return parse_json(text)
+
+
+def _genai():
+    try:
+        from google import genai
+        return genai
+    except ImportError:
+        raise BrainError("The google-genai package isn't installed: pip install google-genai")
 
 
 def ask_gemini(s, system, hist, user):
     key = s["gemini_api_key"].strip()
     if not key:
         raise BrainError("No Gemini API key. Add it in Admin > Settings.")
-    contents = []
-    for q, a in hist:
-        contents += [{"role": "user", "parts": [{"text": q}]}, {"role": "model", "parts": [{"text": a}]}]
-    contents.append({"role": "user", "parts": [{"text": user}]})
-    schema = gemini_schema(ANSWER_SCHEMA)
-    body = {
-        "systemInstruction": {"parts": [{"text": system}]},
-        "contents": contents,
-        "generationConfig": {"responseMimeType": "application/json", "responseSchema": schema,
-                             "maxOutputTokens": MAX_TOKENS},
-    }
-    req = urllib.request.Request(
-        GEMINI_URL.format(model=urllib.request.quote(s["gemini_model"] or "gemini-2.5-flash")),
-        data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "x-goog-api-key": key})
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            data = json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", "replace")[:300]
-        if e.code in (400, 401, 403) and "key" in detail.lower():
-            raise BrainError("Gemini rejected the API key. Check it in Admin > Settings.")
-        raise BrainError(f"Gemini API error {e.code}: {detail}")
-    except (urllib.error.URLError, OSError) as e:
-        raise BrainError(f"Couldn't reach Gemini: {e}")
-    try:
-        text = "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
-    except (KeyError, IndexError):
-        return {"intent": "not_covered", "answer": "I'm not able to help with that one.", "sources": []}
-    return parse_json(text)
+    client = _genai().Client(api_key=key)
+    return _genai_call(client, s["gemini_model"].strip() or GEMINI_MODELS[0], s["gemini_thinking"],
+                       system, hist, user, "Gemini")
+
+
+def ask_vertex(s, system, hist, user):
+    genai = _genai()
+    model = s["vertex_model"].strip() or GEMINI_MODELS[0]
+    if s["vertex_auth"] == "service_account":
+        raw = s["vertex_service_account"].strip()
+        if not raw:
+            raise BrainError("No Google Cloud service account. Paste its JSON key in Admin > Settings.")
+        try:
+            from google.oauth2 import service_account
+            info = json.loads(raw)
+            creds = service_account.Credentials.from_service_account_info(
+                info, scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        except (ValueError, KeyError):
+            raise BrainError("The service account JSON isn't valid. Download it again from Google Cloud.")
+        project = s["vertex_project"].strip() or info.get("project_id", "")
+        if not project:
+            raise BrainError("Enter the Google Cloud project ID in Settings.")
+        client = genai.Client(vertexai=True, credentials=creds, project=project,
+                              location=s["vertex_location"].strip() or "global")
+    else:
+        key = s["vertex_api_key"].strip()
+        if not key:
+            raise BrainError("No Google Cloud API key. Add it in Admin > Settings.")
+        client = genai.Client(vertexai=True, api_key=key)   # Vertex AI express mode
+    return _genai_call(client, model, s["vertex_thinking"], system, hist, user, "Google Cloud")
+
+
+PROVIDERS = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemini, "vertex": ask_vertex}
+CHOICES = {
+    "anthropic": {"models": CLAUDE_MODELS, "efforts": CLAUDE_EFFORTS},
+    "openai": {"models": OPENAI_MODELS, "efforts": OPENAI_EFFORTS},
+    "gemini": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
+    "vertex": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
+}
