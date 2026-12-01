@@ -11,6 +11,8 @@
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
    bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
 (function () {
+  // How long to wait after the visitor pauses before sending what they said (ms).
+  var FINISH_MS = 900;
   if (window.__webAssistantOrb) return;
   window.__webAssistantOrb = true;
 
@@ -18,6 +20,10 @@
   var API = (script && script.getAttribute("data-api")) || (script ? new URL(script.src).origin : "");
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var synth = window.speechSynthesis;
+  var MUTED = /[?&]mute=1(&|$)/.test(window.location.search);   // testing: this tab never speaks
+  var STOP_WORDS = /^(stop|wait|cancel|hold on|pause|quiet|enough)$/;
+  // Listen for "stop"/"wait" while speaking only where the mic won't change the audio (desktop).
+  var BARGE_IN = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var cfg = { name: "Assistant", greeting: "How may I help you?", appointment_text: "", appointment_url: "" };
   var history = [], open = false, full = false, state = "idle", recog = null, convo = 0;
@@ -406,40 +412,127 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     log.scrollTop = log.scrollHeight;
   }
 
-  function speak(text, then) {
-    if (!synth) { if (then) then(); return; }
-    synth.cancel();
-    var u = new SpeechSynthesisUtterance(text);
-    u.lang = document.documentElement.lang || "en-US";
-    var done = false, finish = function () { if (!done) { done = true; setState("idle"); if (then) then(); } };
-    u.onend = finish; u.onerror = finish;
-    setState("speaking", "Speaking…");
-    synth.speak(u);
+  /* ------------------------------------------------------------ voice (browser only) */
+  // Prefer a British English female voice; neural "Natural"/"Online" voices sound far less robotic.
+  var FEMALE = /female|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
+  var voice = null;
+  function pickVoice() {
+    if (!synth) return null;
+    var all = synth.getVoices() || [];
+    if (!all.length) return null;
+    function score(v) {
+      var lang = (v.lang || "").toLowerCase().replace("_", "-"), sc = 0;
+      if (lang === "en-gb") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
+      if (FEMALE.test(v.name)) sc += 30;
+      if (/natural|online|neural|premium|enhanced/i.test(v.name)) sc += 20;
+      if (/google/i.test(v.name)) sc += 8;
+      if (/male\b/i.test(v.name) && !/female/i.test(v.name)) sc -= 40;
+      return sc;
+    }
+    var best = null, bs = -1;
+    all.forEach(function (v) { var sc = score(v); if (sc > bs) { bs = sc; best = v; } });
+    return best;
+  }
+  if (synth) {
+    voice = pickVoice();
+    if (synth.addEventListener) synth.addEventListener("voiceschanged", function () { voice = pickVoice(); });
   }
 
-  function listen() {
+  // Whole sentences, queued together, so speech flows instead of stopping and starting.
+  function sentences(text) {
+    var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
+    var out = [], cur = "";
+    parts.forEach(function (p) {
+      p = p.trim(); if (!p) return;
+      if ((cur + " " + p).length < 180) cur = cur ? cur + " " + p : p;
+      else { if (cur) out.push(cur); cur = p; }
+    });
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // The ONE function that speaks. ?mute=1 in the page address silences this tab completely.
+  function speak(text, then) {
+    var done = false, finish = function () { if (!done) { done = true; setState("idle"); if (then) then(); } };
+    if (MUTED || !synth || !text) { finish(); return; }
+    synth.cancel();
+    if (!voice) voice = pickVoice();
+    var chunks = sentences(text), left = chunks.length;
+    setState("speaking", "Speaking…");
+    chunks.forEach(function (c) {
+      var u = new SpeechSynthesisUtterance(c);
+      u.lang = "en-GB";
+      try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
+      u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
+      u.onend = function () { if (--left <= 0) finish(); };
+      u.onerror = function (e) {
+        if (e && (e.error === "interrupted" || e.error === "canceled")) { done = true; return; }   // cut off on purpose
+        if (--left <= 0) finish();
+      };
+      synth.speak(u);
+    });
+    if (BARGE_IN && SR) listen(true);   // hear "stop" / "wait" while speaking
+  }
+  function shutUp() { if (synth) synth.cancel(); }
+
+  /* Listening. Recognition finalises a phrase at every pause, and people pause mid-sentence,
+     so final results are buffered and sent only after FINISH_MS of quiet. "stop" and "wait"
+     skip the buffer and act at once. */
+  var buffer = "", finishTimer = null;
+  function clearBuffer() { buffer = ""; if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } }
+
+  function interrupt(word) {
+    clearBuffer();
+    shutUp();
+    convo++;                      // drop any answer still on its way
+    try { if (recog) recog.abort(); } catch (e) {}
+    if (word === "stop") setState("idle", "Stopped. Tap to speak.");
+    else { setState("idle"); listen(); setState("listening", "Waiting… go ahead."); }
+  }
+
+  function listen(interruptOnly) {
     if (!SR || !open) return;
     var my = convo;
     try { if (recog) recog.abort(); } catch (e) {}
-    recog = new SR();
-    recog.lang = document.documentElement.lang || "en-US";
-    recog.interimResults = false;
-    recog.maxAlternatives = 1;
-    var heard = false;
-    recog.onresult = function (e) {
-      heard = true;
-      var text = e.results[0][0].transcript.trim();
-      if (text) askQuestion(text);
-    };
-    recog.onerror = function (e) {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        wrap.classList.add("typing");
-        setState("idle", "Microphone is blocked. You can type your question instead.");
+    clearBuffer();
+    var r = recog = new SR();
+    r.lang = (voice && voice.lang) || "en-GB";
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onresult = function (e) {
+      if (r !== recog) return;
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var t = e.results[i][0].transcript.trim(), word = t.toLowerCase().replace(/[^a-z ]/g, "").trim();
+        if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
+        if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
+        if (e.results[i].isFinal && t) buffer = buffer ? buffer + " " + t : t;
+      }
+      if (interruptOnly) return;
+      if (buffer || e.results[e.results.length - 1][0].transcript.trim()) {   // more speech: restart the wait
+        if (finishTimer) clearTimeout(finishTimer);
+        finishTimer = setTimeout(function () {
+          finishTimer = null;
+          if (r !== recog || my !== convo) return;
+          var text = buffer.trim(); buffer = "";
+          if (!text) return;
+          try { r.stop(); } catch (err) {}
+          askQuestion(text);
+        }, FINISH_MS);
       }
     };
-    recog.onend = function () { if (!heard && my === convo && state === "listening") setState("idle", "Tap to speak, or type below."); };
-    setState("listening", "Listening…");
-    try { recog.start(); } catch (e) { setState("idle"); }
+    r.onerror = function (e) {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        wrap.classList.add("typing");
+        if (!interruptOnly) setState("idle", "Microphone is blocked. You can type your question instead.");
+      }
+    };
+    r.onend = function () {
+      if (r !== recog || interruptOnly) return;
+      if (!buffer && !finishTimer && my === convo && state === "listening") setState("idle", "Tap to speak, or type below.");
+    };
+    if (!interruptOnly) setState("listening", "Listening…");
+    try { r.start(); } catch (e) { if (!interruptOnly) setState("idle"); }
   }
 
   function askQuestion(text) {
@@ -510,7 +603,8 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     wrap.classList.remove("open");
     leaveFull();
     try { if (recog) recog.abort(); } catch (e) {}
-    if (synth) synth.cancel();
+    clearBuffer();
+    shutUp();
     setState("idle");
   }
 
@@ -518,7 +612,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   $(".x").addEventListener("click", closePanel);
   $(".shut").addEventListener("click", closePanel);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
-  micBtn.addEventListener("click", function () { if (synth) synth.cancel(); listen(); });
+  micBtn.addEventListener("click", function () { shutUp(); listen(); });
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var t = input.value.trim();
