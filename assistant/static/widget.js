@@ -7,7 +7,9 @@
    When a question is asked the sphere opens into a full-page galaxy of the site with a
    message board on the side, and the dot of the page that holds the answer lights up and
    the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
-   recognition (e.g. Firefox), a small text box is shown instead. */
+   recognition (e.g. Firefox), a small text box is shown instead.
+   Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
+   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
 (function () {
   if (window.__webAssistantOrb) return;
   window.__webAssistantOrb = true;
@@ -21,7 +23,10 @@
   var history = [], open = false, full = false, state = "idle", recog = null, convo = 0;
 
   var host = document.createElement("div");
-  var HOST_SMALL = "position:fixed;right:24px;bottom:24px;z-index:2147483000;";
+  var POS = ((script && script.getAttribute("data-position")) || "bottom-right").toLowerCase();
+  var HOST_SMALL = "position:fixed;bottom:24px;z-index:2147483000;" + (
+    POS === "bottom-center" || POS === "center" ? "left:50%;transform:translateX(-50%);" :
+    POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
   host.style.cssText = HOST_SMALL;
   var root = host.attachShadow({ mode: "open" });
@@ -29,11 +34,11 @@
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{position:relative;width:76px;height:76px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
-overflow:hidden;border:1px solid rgba(186,230,253,.6);\
-background:radial-gradient(circle at 50% 50%,rgba(14,165,233,.05) 0,rgba(14,165,233,.12) 60%,rgba(56,189,248,.38) 100%);\
+.orb{position:relative;width:88px;height:88px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
+overflow:hidden;border:1px solid rgba(125,211,252,.75);\
+background:radial-gradient(circle at 50% 50%,rgba(4,12,32,.78) 0,rgba(6,24,56,.82) 58%,rgba(14,116,184,.7) 100%);\
 -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);\
-box-shadow:0 0 18px 3px rgba(56,189,248,.45),inset 0 0 16px rgba(125,211,252,.35);\
+box-shadow:0 0 22px 6px rgba(56,189,248,.65),inset 0 0 18px rgba(56,189,248,.45);\
 animation:float 4s ease-in-out infinite,breathe 3s ease-in-out infinite;transition:transform .2s}\
 .orb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}\
 .orb::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;\
@@ -44,7 +49,7 @@ radial-gradient(circle at 70% 82%,rgba(186,230,253,.25) 0,transparent 30%)}\
 .listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 30px 10px rgba(34,211,238,.6),inset 0 0 20px rgba(34,211,238,.45)}\
 .speaking .orb{animation:glow .5s ease-in-out infinite alternate}\
 @keyframes float{50%{transform:translateY(-5px)}}\
-@keyframes breathe{50%{box-shadow:0 0 26px 7px rgba(56,189,248,.6),inset 0 0 18px rgba(125,211,252,.45)}}\
+@keyframes breathe{50%{box-shadow:0 0 32px 10px rgba(56,189,248,.8),inset 0 0 22px rgba(56,189,248,.55)}}\
 @keyframes pulse{50%{transform:scale(1.1)}}\
 @keyframes glow{to{box-shadow:0 0 38px 14px rgba(56,189,248,.75),inset 0 0 24px rgba(125,211,252,.55)}}\
 .stage{display:none;position:absolute;inset:0;background:radial-gradient(ellipse at 40% 45%,#0b1a36 0,#050b1c 55%,#01030b 100%);\
@@ -53,6 +58,7 @@ animation:fadein .45s ease-out}\
 .stage canvas:active{cursor:grabbing}\
 .full .stage{display:block}\
 .full .orb{display:none}\
+.center .orb{margin:0 auto}.center .panel{margin-left:auto;margin-right:auto}\
 @keyframes fadein{from{opacity:0;transform:scale(.96)}}\
 .tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
 background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
@@ -99,6 +105,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   var wrap = $(".wrap"), log = $(".log"), statusEl = $(".status"), micBtn = $(".mic"), form = $("form"), input = $("input");
   var tip = $(".tip");
   if (!SR) wrap.classList.add("typing");
+  if (POS === "bottom-center" || POS === "center") wrap.classList.add("center");
   micBtn.style.display = SR ? "inline-block" : "none";
 
   /* ------------------------------------------------------------ the galaxy of the site */
@@ -249,7 +256,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
         var depth = Math.max(0.25, Math.min(1, 3.2 / ((a.z + b.z) / 2)));
         var alpha = hot ? 0.75 : (anyLit ? 0.07 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
-        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : (big ? "rgba(125,211,252," : "rgba(14,165,233,") + alpha + ")";
+        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : "rgba(125,211,252," + alpha + ")";
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       });
 
@@ -276,7 +283,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var depth = Math.max(0.3, Math.min(1, 3 / p.z));
         var tw = 0.08 * Math.sin(t / 700 + o.tw);
         var a = (anyLit && !lit ? 0.18 : 0.5) * depth + tw + breathe;
-        var col = o.group === "files" ? "196,181,253" : (big ? "186,230,253" : "14,165,233");
+        var col = o.group === "files" ? "196,181,253" : "186,230,253";
         if (lit === 2) {
           var pulse = 1 + 0.25 * Math.sin(t / (state === "speaking" ? 120 : 300));
           var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 7 * pulse);
