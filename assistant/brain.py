@@ -107,6 +107,10 @@ def ask(question, history=None):
     if not found and hist:
         found = find_notes(" ".join(q for q, _ in hist) + " " + question)   # follow-up questions
     system = RULES.format(site=s["site_url"] or "this website", name=s["assistant_name"] or "Assistant")
+    extra = (s.get("assistant_instructions") or "").strip()
+    if extra:
+        system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
+                   "and the answer format always come first):\n" + extra[:6000])
     user = f"<notes>\n{notes_block(found)}\n</notes>\n\nVisitor's question: {question}"
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])

@@ -59,6 +59,14 @@ CREATE TABLE IF NOT EXISTS admins (
 );
 """
 
+ARIA_INSTRUCTIONS = """\
+1. Answer ONLY from the website's notes. Never use outside knowledge, guess, or invent facts, prices, timings or results.
+2. When a visitor asks about any surgery or treatment, explain the robotic surgery option described on the site and its benefits as the site states them (for example smaller cuts, less pain, faster recovery), if the site covers them.
+3. Never give a diagnosis or personal medical advice. Always end medical answers with: "Please discuss this with the concerned doctor, who can advise what is right for you."
+4. If the answer is not on the website, say: "I couldn't find that on our website, but I'd be happy to help. Would you like me to help you book an appointment so the doctor can answer it?" Then share the booking or contact details from the site.
+5. For anything urgent or an emergency, tell them to call emergency services or go to the nearest hospital right away.
+6. Speak warmly, simply and briefly: two to four short sentences, since visitors are listening, not reading."""
+
 DEFAULT_SETTINGS = {
     "site_url": "",
     "provider": "anthropic",          # anthropic | openai | gemini | vertex
@@ -83,8 +91,10 @@ DEFAULT_SETTINGS = {
     "vertex_model": "gemini-3.8-flash",
     "vertex_thinking": "low",
     # What visitors hear
-    "assistant_name": "Assistant",
-    "greeting": "How may I help you?",
+    "assistant_name": "Aria",
+    "greeting": "Hello, I'm Aria. How may I help you?",
+    "assistant_instructions": ARIA_INSTRUCTIONS,   # the owner's prompt, editable in admin
+    "persona_version": "",            # set once the Aria name/greeting switch has run
     "appointment_text": "Would you like to schedule an appointment to discuss this further?",
     "appointment_url": "",
     "allowed_origins": "",            # comma separated; empty = same as site_url
@@ -162,6 +172,21 @@ def get_settings():
     for k in SECRET_SETTINGS & rows.keys():
         rows[k] = decrypt(rows[k])
     return {**DEFAULT_SETTINGS, **rows}
+
+
+def apply_aria_once():
+    """One-time switch of an existing install to the Aria persona, without overwriting
+    a name or greeting the owner chose themselves."""
+    if one("SELECT 1 x FROM settings WHERE key = 'persona_version'"):
+        return
+    old = {r["key"]: r["value"] for r in query(
+        "SELECT key, value FROM settings WHERE key IN ('assistant_name', 'greeting')")}
+    values = {"persona_version": "1"}
+    if old.get("assistant_name", "Assistant") in ("Assistant", ""):
+        values["assistant_name"] = DEFAULT_SETTINGS["assistant_name"]
+        if old.get("greeting", "How may I help you?") in ("How may I help you?", ""):
+            values["greeting"] = DEFAULT_SETTINGS["greeting"]
+    set_settings(values)
 
 
 def get_setting(key):
