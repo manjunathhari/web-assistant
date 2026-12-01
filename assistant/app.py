@@ -15,6 +15,7 @@ a test chat, and the Knowledge Galaxy view.
 import contextlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -89,6 +90,10 @@ async def security(request: Request, call_next):
             if request.headers.get("x-admin") != "1":
                 return JSONResponse({"error": "Missing admin header"}, status_code=403)
         resp = await call_next(request)
+    if is_api and origin and path in ("/api/config", "/api/graph") and origin not in allowed_origins():
+        resp.headers["Access-Control-Allow-Origin"] = "*"   # public, read-only
+    elif is_api and origin and origin not in allowed_origins() and request.method == "OPTIONS":
+        print(f"Refused orb request from {origin[:100]}: add it in Settings to allow it", flush=True)
     if is_api and origin and origin in allowed_origins():
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Vary"] = "Origin"
@@ -119,7 +124,7 @@ def root():
 
 @app.get("/widget.js")
 def widget():
-    return FileResponse(os.path.join(STATIC, "widget.js"), media_type="application/javascript",
+    return FileResponse(os.path.join(STATIC, "widget.js"), media_type="application/javascript; charset=utf-8",
                         headers={"Cache-Control": "public, max-age=300"})
 
 
@@ -168,6 +173,20 @@ def answer_question(body):
                 and "appointment" not in result["answer"].lower()):   # the answer already offers one
             result["answer"] = result["answer"].rstrip() + " " + s["appointment_text"]
     return result
+
+
+@app.post("/api/voice-log")
+async def voice_log(request: Request):
+    """The orb reports its voice events (names only, never what was said) for debugging."""
+    if rate_limited(client_ip(request)):
+        return JSONResponse({"ok": False}, status_code=429)
+    try:
+        body = await request.json()
+    except Exception:
+        return {"ok": False}
+    clean = lambda v, n: re.sub(r"[^\w@:.=;,/() +-]", "", str(v or ""))[:n]
+    print(f"voice {clean(body.get('page'), 80)} | {clean(body.get('events'), 1500)} | {clean(body.get('ua'), 160)}", flush=True)
+    return {"ok": True}
 
 
 @app.post("/api/ask")

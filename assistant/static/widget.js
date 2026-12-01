@@ -25,6 +25,7 @@
   // Listen for "stop"/"wait" while speaking only where the mic won't change the audio (desktop).
   var BARGE_IN = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var cfgLoaded = false;
   var cfg = { name: "Assistant", greeting: "How may I help you?", appointment_text: "", appointment_url: "" };
   var history = [], open = false, full = false, state = "idle", recog = null, convo = 0;
 
@@ -89,7 +90,7 @@ padding:3px 9px;font-size:12px;cursor:pointer}\
 .status{font-size:12px;color:#94a3b8;min-height:18px;margin-top:8px}\
 .book{display:inline-block;margin-top:6px;background:#22c55e;color:#04210f;font-weight:600;padding:7px 12px;\
 border-radius:999px;text-decoration:none}\
-form{display:none;gap:6px;margin-top:6px}.typing form{display:flex}\
+form{display:flex;gap:6px;margin-top:6px}\
 input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:8px 10px;font-size:15px}\
 .send{border:0;border-radius:10px;background:#2563eb;color:#fff;padding:0 12px;cursor:pointer}\
 .mic{border:0;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px;align-self:flex-start}\
@@ -381,7 +382,25 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   })();
 
   /* ------------------------------------------------------------ conversation */
+  /* Voice diagnostics for the site owner: event names only (never what was said),
+     sent to the server log so a "it went quiet" report can be traced. */
+  var trail = [], trailTimer = null;
+  function note(ev) {
+    trail.push(ev + "@" + ((Date.now() / 1000) % 1000).toFixed(1));
+    if (trail.length > 40) trail.shift();
+    if (trailTimer) clearTimeout(trailTimer);
+    trailTimer = setTimeout(sendTrail, /error|blocked|stuck/.test(ev) ? 200 : 4000);
+  }
+  function sendTrail() {
+    trailTimer = null;
+    if (!trail.length) return;
+    var body = JSON.stringify({ events: trail.join(" "), page: location.host, ua: navigator.userAgent.slice(0, 160) });
+    trail = [];
+    try { fetch(API + "/api/voice-log", { method: "POST", headers: { "Content-Type": "application/json" }, body: body, keepalive: true }).catch(function () {}); } catch (e) {}
+  }
+
   function setState(s, msg) {
+    if (s !== state) note("state:" + s);
     state = s;
     wrap.classList.remove("listening", "thinking", "speaking");
     if (s !== "idle") wrap.classList.add(s);
@@ -470,7 +489,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     speakWatch = setInterval(function () {
       if (done) return;
       if (synth.speaking || synth.pending) { quiet = 0; return; }
-      if (Date.now() - started > 800 && ++quiet >= 3) finish();
+      if (Date.now() - started > 800 && ++quiet >= 3) { note("tts-no-onend"); finish(); }
     }, 250);
     chunks.forEach(function (c) {
       var u = new SpeechSynthesisUtterance(c);
@@ -478,11 +497,13 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       u.lang = "en-GB";
       try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
       u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
-      u.onend = function () { if (--left <= 0) finish(); };
+      u.onstart = function () { note("tts-start"); };
+      u.onend = function () { if (--left <= 0) { note("tts-end"); finish(); } };
       u.onerror = function (e) {
         if (e && (e.error === "interrupted" || e.error === "canceled")) {   // cut off on purpose
           done = true; if (speakWatch) { clearInterval(speakWatch); speakWatch = null; } return;
         }
+        note("tts-error:" + (e && e.error));
         if (--left <= 0) finish();
       };
       synth.speak(u);
@@ -534,7 +555,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var t = e.results[i][0].transcript.trim(), word = t.toLowerCase().replace(/[^a-z ]/g, "").trim();
         if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
         if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
-        if (e.results[i].isFinal && t) buffer = buffer ? buffer + " " + t : t;
+        if (e.results[i].isFinal && t) { note("sr-final"); buffer = buffer ? buffer + " " + t : t; }
       }
       if (interruptOnly) return;
       if (buffer || e.results[e.results.length - 1][0].transcript.trim()) {   // more speech: restart the wait
@@ -549,8 +570,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         }, FINISH_MS);
       }
     };
-    r.onstart = function () { if (r === recog) recogLive = true; };
+    r.onstart = function () { note("sr-start" + (interruptOnly ? "-bargein" : "")); if (r === recog) recogLive = true; };
     r.onerror = function (e) {
+      note("sr-error:" + e.error);
       if (e.error === "audio-capture" && !interruptOnly) setState("idle", "No microphone found. You can type your question instead.");
       if (e.error === "network" && !interruptOnly) setState("idle", "Voice needs an internet connection. You can type instead.");
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -559,6 +581,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       }
     };
     r.onend = function () {
+      note("sr-end");
       if (r === recog) recogLive = false;
       if (r !== recog || interruptOnly) return;
       if (!buffer && !finishTimer && my === convo && state === "listening") {
@@ -572,6 +595,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     (function start() {
       try { r.start(); }
       catch (e) {   // "already started" while the last one closes: try again shortly
+        note("sr-start-refused");
         if (++tries < 5 && r === recog) setTimeout(start, 250);
         else if (!interruptOnly) setState("idle", "Tap to speak, or type below.");
       }
@@ -605,6 +629,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         speak(answer, function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
       })
       .catch(function () {
+        note("ask-error-blocked");
         if (my !== convo) return;
         var msg = "Sorry, I can't connect right now. Please try again later.";
         add("a", msg); speak(msg);
@@ -636,6 +661,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
 
   function openPanel() {
     open = true; convo++;
+    note("open sr=" + !!SR + " tts=" + !!synth + " voice=" + (voice ? voice.name : "none") + " cfg=" + (cfgLoaded ? "ok" : "missing"));
     wrap.classList.add("open");
     $(".title").textContent = cfg.name || "Assistant";
     if (!log.childNodes.length) {
@@ -666,7 +692,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   });
 
   fetch(API + "/api/config").then(function (r) { return r.json(); })
-    .then(function (c) { for (var k in c) if (c[k]) cfg[k] = c[k]; }).catch(function () {});
+    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; }).catch(function () { note("config-error-blocked"); });
   setGraph(null);
   fetch(API + "/api/graph").then(function (r) { return r.json(); })
     .then(function (g) { if (g && g.nodes && g.nodes.length) setGraph(g); }).catch(function () {});
