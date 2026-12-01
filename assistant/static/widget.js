@@ -539,6 +539,37 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   var recogLive = false, quietRestarts = 0, silentRounds = 0;
+
+  /* When recognition hears nothing, measure the microphone directly for two seconds. This tells
+     a silent microphone apart from a speech service problem, and which device each one uses
+     (Chrome's speech recognition uses the computer's default microphone). Device names and a
+     loudness number only; no audio is kept or sent. */
+  function micCheck() {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) return;
+    md.getUserMedia({ audio: true }).then(function (stream) {
+      var ctx = new (window.AudioContext || window.webkitAudioContext)();
+      var an = ctx.createAnalyser(); an.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(an);
+      var buf = new Float32Array(an.fftSize), peak = 0, n = 0;
+      var t = setInterval(function () {
+        an.getFloatTimeDomainData(buf);
+        var sum = 0; for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        peak = Math.max(peak, Math.sqrt(sum / buf.length));
+        if (++n < 20) return;
+        clearInterval(t);
+        var label = (stream.getAudioTracks()[0] || {}).label || "?";
+        stream.getTracks().forEach(function (tr) { tr.stop(); });
+        try { ctx.close(); } catch (e) {}
+        md.enumerateDevices().then(function (ds) {
+          var def = ds.filter(function (d) { return d.kind === "audioinput" && d.deviceId === "default"; })[0];
+          note("mic-check level=" + peak.toFixed(3) + " site-mic=" + label.slice(0, 60) + " default-mic=" + (def ? def.label.slice(0, 60) : "?"));
+          if (peak > 0.02) setState(state, "Your microphone works, but Chrome's speech service isn't getting it. Make this mic the default in your computer's sound settings, then reload.");
+          else setState(state, "Your microphone is sending silence. Check it isn't muted, and pick the right one in your computer's sound settings.");
+        }).catch(function () {});
+      }, 100);
+    }).catch(function (e) { note("mic-check-error:" + (e && e.name)); });
+  }
   function listen(interruptOnly, isRestart) {
     if (!SR || !open) return;
     if (!isRestart) quietRestarts = 0;
@@ -587,6 +618,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       note("sr-error:" + e.error);
       if (e.error === "no-speech" && !interruptOnly && ++silentRounds >= 2) {
         setState("listening", "I can't hear anything. Check the microphone Chrome is using (the mic icon in the address bar), or type below.");
+        if (silentRounds === 2) micCheck();
       }
       if (e.error === "audio-capture" && !interruptOnly) setState("idle", "No microphone found. You can type your question instead.");
       if (e.error === "network" && !interruptOnly) setState("idle", "Voice needs an internet connection. You can type instead.");
