@@ -10,6 +10,7 @@
 import io
 import os
 import re
+import urllib.parse
 import shutil
 import sys
 
@@ -219,14 +220,20 @@ def public_graph():
 
     # Menus are filtered by the crawler, but some sites repeat links in the content too:
     # a page linked from most pages is a hub, so only the home page keeps its line to it.
-    n_pages = len(by_url)
-    if n_pages >= 6:
-        inbound = {}
-        for a, b in pairs:
-            inbound.setdefault(b, set()).add(a)
-        hubs = {b for b, srcs in inbound.items() if len(srcs) > 0.6 * n_pages}
-        home = by_url[min(by_url, key=len)]
-        pairs = [(a, b) for a, b in pairs if b not in hubs or a == home]
+    # Each website is checked on its own, with its own home page.
+    sites = {}
+    for url, nid in by_url.items():
+        sites.setdefault(urllib.parse.urlsplit(url).netloc.lower().removeprefix("www."), {})[url] = nid
+    inbound = {}
+    for a, b in pairs:
+        inbound.setdefault(b, set()).add(a)
+    hubs, homes = set(), set()
+    for urls in sites.values():
+        if len(urls) >= 6:
+            ids = set(urls.values())
+            hubs |= {b for b in ids if len(inbound.get(b, ())) > 0.6 * len(urls)}
+            homes.add(urls[min(urls, key=len)])
+    pairs = [(a, b) for a, b in pairs if b not in hubs or a in homes]
     for a, b in pairs:
         edges.add((min(a, b), max(a, b)))
 

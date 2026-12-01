@@ -3,6 +3,7 @@
 One file (data/assistant.db by default, or $ASSISTANT_DB). Standard library only.
 """
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -187,6 +188,12 @@ def apply_aria_once():
         if old.get("greeting", "How may I help you?") in ("How may I help you?", ""):
             values["greeting"] = DEFAULT_SETTINGS["greeting"]
     set_settings(values)
+
+
+def site_urls(s=None):
+    """The website addresses the owner entered (one or more, comma, space or line separated)."""
+    raw = (s or get_settings()).get("site_url", "")
+    return list(dict.fromkeys(u.strip().rstrip("/") for u in re.split(r"[,\s]+", raw) if u.strip()))
 
 
 def get_setting(key):

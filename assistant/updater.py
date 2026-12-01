@@ -12,6 +12,14 @@ import traceback
 from . import db, notes, webdata
 
 _run_lock = threading.Lock()
+progress = {}   # what the running update is doing now, for the admin page
+
+
+def mark_interrupted_runs():
+    """A restart kills a running update; don't leave it showing "running" forever."""
+    db.execute("UPDATE runs SET status = 'failed', finished_at = ?, "
+               "message = 'Stopped because the server restarted. Press Update again.' "
+               "WHERE status = 'running'", (db.now(),))
 
 
 def is_running():
@@ -24,15 +32,23 @@ def run_update(trigger="manual", log=print):
     run_id = db.execute("INSERT INTO runs(trigger, status, started_at) VALUES(?, 'running', ?)", (trigger, db.now()))
     try:
         s = db.get_settings()
-        if not s["site_url"].strip():
+        sites = db.site_urls(s)
+        if not sites:
             raise ValueError("Set the website address in Settings first")
-        stats = webdata.crawl(s["site_url"], int(s["max_pages"] or 300), log=log)
+        stats = {"pages": 0, "errors": 0}
+        for i, site in enumerate(sites, 1):   # each site gets its own page limit
+            def show(read, total, site=site, i=i):
+                progress.update(site=site, site_no=i, sites=len(sites), read=read, total=total)
+            one = webdata.crawl(site, int(s["max_pages"] or 300), log=log, progress=show)
+            stats["pages"] += one["pages"]
+            stats["errors"] += one["errors"]
+        progress.update(site="", read=0, total=0, step="notes")
         added, changed = notes.sync_from_pages()
         try:
             notes.export_galaxy()
         except Exception as e:   # the galaxy is a view; never fail the update for it
             log(f"Galaxy export failed: {e}")
-        msg = f"Updated: {stats['pages']} pages read, {added} new notes, {changed} changed"
+        msg = f"Updated: {stats['pages']} pages read from {len(sites)} site{'s' if len(sites) > 1 else ''}, {added} new notes, {changed} changed"
         if stats["errors"]:
             msg += f", {stats['errors']} pages could not be read"
         db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
@@ -43,6 +59,7 @@ def run_update(trigger="manual", log=print):
         db.execute("UPDATE runs SET status = 'failed', finished_at = ?, message = ? WHERE id = ?",
                    (db.now(), f"Update failed: {e}", run_id))
     finally:
+        progress.clear()
         _run_lock.release()
     return run_id
 
@@ -86,7 +103,7 @@ def schedule_tick(now=None):
     now = now or datetime.datetime.now()
     s = db.get_settings()
     due = last_due_time(s, now)
-    if due is None or not s["site_url"].strip():
+    if due is None or not db.site_urls(s):
         return False
     if due.timestamp() < float(s.get("schedule_set_at") or 0):
         return False   # the schedule was saved after this slot: wait for the next one

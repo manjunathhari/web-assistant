@@ -101,7 +101,7 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
 
   <section id="settings">
     <div class="card"><h2>Website</h2><div class="row">
-      <div><label for="site_url">Website address</label><input id="site_url" placeholder="https://example.com" data-s></div>
+      <div><label for="site_url">Websites to read (comma separated)</label><input id="site_url" placeholder="https://example.com, https://another.com" data-s></div>
       <div><label for="max_pages">Most pages to read</label><input id="max_pages" type="number" min="1" max="5000" data-s></div>
       <div><label for="allowed_origins">Other sites allowed to show the orb (comma separated)</label><input id="allowed_origins" placeholder="https://other.example.com" data-s></div>
     </div></div>
@@ -271,7 +271,7 @@ async function loadStatus() {
   $("updateNow").disabled = s.running;
   const b = $("banner"), r = s.last_run;
   b.replaceChildren();
-  if (s.running) b.append(el("div", {class: "banner running"}, "Updating… reading the website and refreshing notes."));
+  if (s.running) b.append(el("div", {class: "banner running", id: "progress"}, progressText(s.progress)));
   else if (r) b.append(el("div", {class: "banner " + r.status}, (r.status === "updated" ? "✓ " : "✗ ") + r.message + "  (" + when(r.finished_at) + ")"));
   const runs = await api("runs");
   $("runs").replaceChildren(...runs.map(x => el("tr", {}, el("td", {}, when(x.started_at)), el("td", {}, x.trigger),
@@ -279,11 +279,25 @@ async function loadStatus() {
   if (s.running && !watching) watch();
   return s;
 }
+function progressText(p) {
+  if (!p || (!p.site && p.step !== "notes")) return "Updating… reading the website and refreshing notes.";
+  if (p.step === "notes" && !p.site) return "Updating… pages read, now refreshing the notes.";
+  const site = p.site.replace(/^https?:\/\//, "");
+  return "Updating… reading " + site + (p.sites > 1 ? " (site " + p.site_no + " of " + p.sites + ")" : "")
+    + ": " + p.read + " of about " + p.total + " pages. About 1 second per page.";
+}
 async function watch() {
   watching = true;
   while (true) {
     await new Promise(r => setTimeout(r, 3000));
     const s = await api("status").catch(() => null);
+    if (s && s.running) {
+      const pb = document.getElementById("progress");
+      if (pb) pb.textContent = progressText(s.progress);
+      const c = s.counts;
+      $("stats").replaceChildren(...[["pages", "Website pages"], ["notes", "Notes"], ["uploads", "Uploaded files"]]
+        .map(([k, label]) => el("div", {class: "stat"}, el("b", {}, String(c[k])), el("span", {}, label))));
+    }
     if (s && !s.running) {
       watching = false;
       await loadStatus();

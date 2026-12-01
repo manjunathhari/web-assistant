@@ -60,9 +60,30 @@ def test_run_update_reports_updated_and_builds_galaxy(site, fresh_db, monkeypatc
     run_id = updater.run_update("manual", log=lambda *_: None)
     run = db.one("SELECT * FROM runs WHERE id = ?", (run_id,))
     assert run["status"] == "updated"
-    assert run["message"].startswith("Updated: 3 pages read, 3 new notes")
+    assert run["message"].startswith("Updated: 3 pages read from 1 site, 3 new notes")
     assert (tmp_path / "notes" / "website").is_dir()
     assert (tmp_path / "viewer" / "graph-data.js").exists()
+
+
+def test_site_urls_accepts_several_sites(fresh_db):
+    db.set_settings({"site_url": "manjunathharidas.com, https://roboticssurgeon.in/\nhttps://roboticssurgeon.in"})
+    assert db.site_urls() == ["manjunathharidas.com", "https://roboticssurgeon.in"]
+
+
+def test_run_update_reads_every_site(site, fresh_db, monkeypatch, tmp_path):
+    import build
+    for name in ("GRAPH_JS", "NOTES_JSON", "META_JSON", "ROOT"):
+        monkeypatch.setattr(build, name, getattr(build, name))
+    monkeypatch.setattr(notes, "ROOT", str(tmp_path))
+    base, _ = site
+    other = base.replace("127.0.0.1", "localhost")   # same files, but a second site by name
+    db.set_settings({"site_url": f"{base}, {other}"})
+    monkeypatch.setattr(webdata, "POLITE_DELAY", 0)
+    run = db.one("SELECT * FROM runs WHERE id = ?", (updater.run_update("manual", log=lambda *_: None),))
+    assert run["status"] == "updated", run["message"]
+    assert "from 2 sites" in run["message"]
+    hosts = {r["url"].split("/")[2].split(":")[0] for r in db.query("SELECT url FROM pages WHERE status = 'ok'")}
+    assert hosts == {"127.0.0.1", "localhost"}
 
 
 def test_update_without_site_fails_cleanly(fresh_db):
@@ -157,3 +178,35 @@ def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
     g = notes.public_graph()
     hub = {l["source"] for l in g["links"] if l["target"] == 8} | {l["target"] for l in g["links"] if l["source"] == 8}
     assert len(hub) == 1   # only the home page keeps its line to a page every page links to
+
+
+def test_blog_sitemaps_are_read_last(monkeypatch):
+    maps = {
+        "https://x.test/sitemap_index.xml": '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            '<sitemap><loc>https://x.test/post-sitemap.xml</loc></sitemap>'
+            '<sitemap><loc>https://x.test/page-sitemap.xml</loc></sitemap></sitemapindex>',
+        "https://x.test/post-sitemap.xml": '<urlset><url><loc>https://x.test/blog/a/</loc></url></urlset>',
+        "https://x.test/page-sitemap.xml": '<urlset><url><loc>https://x.test/about/</loc></url></urlset>',
+    }
+    def fake_fetch(url):
+        if url not in maps:
+            raise OSError("missing")
+        return url, "application/xml", maps[url].encode()
+    monkeypatch.setattr(webdata, "fetch", fake_fetch)
+    urls = webdata.sitemap_urls("https://x.test/", "Sitemap: https://x.test/sitemap_index.xml", lambda *_: None)
+    assert urls == ["https://x.test/about/", "https://x.test/blog/a/"]
+
+
+def test_restart_marks_unfinished_runs_failed(fresh_db):
+    db.execute("INSERT INTO runs(trigger, status, started_at) VALUES('manual', 'running', ?)", (db.now(),))
+    updater.mark_interrupted_runs()
+    run = db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
+    assert run["status"] == "failed" and "restarted" in run["message"]
+
+
+def test_update_reports_progress(site, fresh_db, monkeypatch, tmp_path):
+    monkeypatch.setattr(notes, "ROOT", str(tmp_path))
+    base, _ = site
+    seen = []
+    webdata.crawl(base, delay=0, log=lambda *_: None, progress=lambda r, t: seen.append((r, t)))
+    assert seen[0] == (0, 3) and seen[-1][0] == 2
