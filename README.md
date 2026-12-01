@@ -111,3 +111,17 @@ Pick one in Settings. Keys for several providers can be saved at once; switching
 For the original Knowledge Galaxy (`server.py`), copy `config.example.json` to `config.json` and paste your key there. `config.json` is gitignored, so the key never goes to GitHub.
 
 `viewer/index.html` and the sample `notes/` folder were not part of the upload, so the galaxy viewer still needs adding. The assistant writes its notes into `notes/` automatically.
+
+
+## Run it on a server (Docker + Traefik)
+
+On a VPS that already runs Traefik (e.g. Hostinger's "Ubuntu with Docker and Traefik" template),
+`deploy/docker-compose.yml` builds the image straight from this repository and Traefik gets the
+HTTPS certificate. Set two values in the project's environment:
+
+- `ASSISTANT_HOST`: the address, e.g. `assistant.example.com` (point its DNS A record at the server)
+- `ASSISTANT_MASTER_KEY`: a Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
+  Keep a copy somewhere safe: it unlocks the AI keys saved in the database.
+
+The database, notes and keys live in the `data` volume. On first start the logs show a one-time
+setup code; open `https://ASSISTANT_HOST/admin` and use it to create the owner login.
