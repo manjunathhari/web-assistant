@@ -379,6 +379,7 @@ def status(request: Request):
     nxt = updater.next_due_time(s)
     return {
         "running": updater.is_running(),
+        "progress": dict(updater.progress),
         "last_run": db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1"),
         "next_run": nxt.isoformat(timespec="minutes") if nxt else None,
         "counts": {
@@ -521,6 +522,7 @@ def startup():
     code = auth.setup_code()
     if code:
         print(f"\n  First start: open /admin and use setup code {code}\n  (also saved in {auth.SETUP_CODE_PATH})\n")
+    updater.mark_interrupted_runs()
     if os.environ.get("NO_SCHEDULER") != "1":
         updater.start_scheduler()
         s = db.get_settings()

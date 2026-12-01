@@ -178,3 +178,35 @@ def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
     g = notes.public_graph()
     hub = {l["source"] for l in g["links"] if l["target"] == 8} | {l["target"] for l in g["links"] if l["source"] == 8}
     assert len(hub) == 1   # only the home page keeps its line to a page every page links to
+
+
+def test_blog_sitemaps_are_read_last(monkeypatch):
+    maps = {
+        "https://x.test/sitemap_index.xml": '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            '<sitemap><loc>https://x.test/post-sitemap.xml</loc></sitemap>'
+            '<sitemap><loc>https://x.test/page-sitemap.xml</loc></sitemap></sitemapindex>',
+        "https://x.test/post-sitemap.xml": '<urlset><url><loc>https://x.test/blog/a/</loc></url></urlset>',
+        "https://x.test/page-sitemap.xml": '<urlset><url><loc>https://x.test/about/</loc></url></urlset>',
+    }
+    def fake_fetch(url):
+        if url not in maps:
+            raise OSError("missing")
+        return url, "application/xml", maps[url].encode()
+    monkeypatch.setattr(webdata, "fetch", fake_fetch)
+    urls = webdata.sitemap_urls("https://x.test/", "Sitemap: https://x.test/sitemap_index.xml", lambda *_: None)
+    assert urls == ["https://x.test/about/", "https://x.test/blog/a/"]
+
+
+def test_restart_marks_unfinished_runs_failed(fresh_db):
+    db.execute("INSERT INTO runs(trigger, status, started_at) VALUES('manual', 'running', ?)", (db.now(),))
+    updater.mark_interrupted_runs()
+    run = db.one("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
+    assert run["status"] == "failed" and "restarted" in run["message"]
+
+
+def test_update_reports_progress(site, fresh_db, monkeypatch, tmp_path):
+    monkeypatch.setattr(notes, "ROOT", str(tmp_path))
+    base, _ = site
+    seen = []
+    webdata.crawl(base, delay=0, log=lambda *_: None, progress=lambda r, t: seen.append((r, t)))
+    assert seen[0] == (0, 3) and seen[-1][0] == 2

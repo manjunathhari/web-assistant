@@ -12,6 +12,14 @@ import traceback
 from . import db, notes, webdata
 
 _run_lock = threading.Lock()
+progress = {}   # what the running update is doing now, for the admin page
+
+
+def mark_interrupted_runs():
+    """A restart kills a running update; don't leave it showing "running" forever."""
+    db.execute("UPDATE runs SET status = 'failed', finished_at = ?, "
+               "message = 'Stopped because the server restarted. Press Update again.' "
+               "WHERE status = 'running'", (db.now(),))
 
 
 def is_running():
@@ -28,10 +36,13 @@ def run_update(trigger="manual", log=print):
         if not sites:
             raise ValueError("Set the website address in Settings first")
         stats = {"pages": 0, "errors": 0}
-        for site in sites:   # each site gets its own page limit
-            one = webdata.crawl(site, int(s["max_pages"] or 300), log=log)
+        for i, site in enumerate(sites, 1):   # each site gets its own page limit
+            def show(read, total, site=site, i=i):
+                progress.update(site=site, site_no=i, sites=len(sites), read=read, total=total)
+            one = webdata.crawl(site, int(s["max_pages"] or 300), log=log, progress=show)
             stats["pages"] += one["pages"]
             stats["errors"] += one["errors"]
+        progress.update(site="", read=0, total=0, step="notes")
         added, changed = notes.sync_from_pages()
         try:
             notes.export_galaxy()
@@ -48,6 +59,7 @@ def run_update(trigger="manual", log=print):
         db.execute("UPDATE runs SET status = 'failed', finished_at = ?, message = ? WHERE id = ?",
                    (db.now(), f"Update failed: {e}", run_id))
     finally:
+        progress.clear()
         _run_lock.release()
     return run_id
 

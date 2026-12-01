@@ -31,6 +31,7 @@ TIMEOUT = 15
 MAX_BYTES = 3_000_000
 POLITE_DELAY = 0.3        # seconds between page requests
 SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|svg|ico|pdf|zip|rar|mp4|mp3|wav|avi|mov|docx?|xlsx?|pptx?|css|js|json|xml|woff2?|ttf)$", re.I)
+LATE_SITEMAPS = re.compile(r"(post|blog|news|article|story|stories|tag|category|author|archive)[^/]*\.xml", re.I)
 SITEMAP_PATHS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
 
 
@@ -224,8 +225,10 @@ def sitemap_urls(base, robots_text, log):
             queue.extend(locs)
         elif tag == "urlset":
             log(f"Sitemap {sm}: {len(locs)} pages")
-            found.extend(locs)
-    return list(dict.fromkeys(found))
+            found.append((sm, locs))
+    # Main pages first, blog posts and stories last, so a page limit never crowds them out.
+    found.sort(key=lambda f: bool(LATE_SITEMAPS.search(f[0])))
+    return list(dict.fromkeys(u for _, locs in found for u in locs))
 
 
 def load_robots(base):
@@ -241,8 +244,9 @@ def load_robots(base):
 
 
 # ---------------------------------------------------------------- main crawl
-def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY):
-    """Read the site into the pages table. Returns a summary dict."""
+def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY, progress=None):
+    """Read the site into the pages table. Returns a summary dict.
+    progress(read, total) is called after each page so the admin can show how far it is."""
     site_url = site_url.strip()
     if not re.match(r"https?://", site_url):
         site_url = "https://" + site_url
@@ -260,7 +264,10 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY):
     seen = set(queue)
     stats = {"pages": 0, "errors": 0, "changed": [], "site": base}
 
+    total = lambda: min(max_pages, stats["pages"] + len(queue))
     while queue and stats["pages"] < max_pages:
+        if progress:
+            progress(stats["pages"], total())
         url = queue.popleft()
         if SKIP_EXT.search(urllib.parse.urlsplit(url).path) or not allowed(url):
             continue
