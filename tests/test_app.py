@@ -1,4 +1,6 @@
 """Admin login wall, settings, notes API, and the public orb API."""
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -206,8 +208,8 @@ def test_oversized_requests_are_refused(client):
     assert r.status_code == 413
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX file modes; chmod 0600 can't apply there")
 def test_database_and_key_files_are_private(client):
-    import os
     import stat
     from assistant import secrets_store
     login(client)
