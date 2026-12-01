@@ -452,21 +452,37 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   // The ONE function that speaks. ?mute=1 in the page address silences this tab completely.
+  var talking = [], speakWatch = null;   // keep utterances referenced: Chrome drops onend for collected ones
   function speak(text, then) {
-    var done = false, finish = function () { if (!done) { done = true; setState("idle"); if (then) then(); } };
+    if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
+    var done = false, finish = function () {
+      if (done) return;
+      done = true; talking = [];
+      if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
+      setState("idle"); if (then) then();
+    };
     if (MUTED || !synth || !text) { finish(); return; }
     synth.cancel();
     if (!voice) voice = pickVoice();
-    var chunks = sentences(text), left = chunks.length;
+    var chunks = sentences(text), left = chunks.length, started = Date.now(), quiet = 0;
     setState("speaking", "Speaking…");
+    // Safety net: some browsers never fire onend. When nothing is speaking for a moment, carry on.
+    speakWatch = setInterval(function () {
+      if (done) return;
+      if (synth.speaking || synth.pending) { quiet = 0; return; }
+      if (Date.now() - started > 800 && ++quiet >= 3) finish();
+    }, 250);
     chunks.forEach(function (c) {
       var u = new SpeechSynthesisUtterance(c);
+      talking.push(u);
       u.lang = "en-GB";
       try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
       u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
       u.onend = function () { if (--left <= 0) finish(); };
       u.onerror = function (e) {
-        if (e && (e.error === "interrupted" || e.error === "canceled")) { done = true; return; }   // cut off on purpose
+        if (e && (e.error === "interrupted" || e.error === "canceled")) {   // cut off on purpose
+          done = true; if (speakWatch) { clearInterval(speakWatch); speakWatch = null; } return;
+        }
         if (--left <= 0) finish();
       };
       synth.speak(u);
@@ -490,11 +506,23 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     else { setState("idle"); listen(); setState("listening", "Waiting… go ahead."); }
   }
 
-  function listen(interruptOnly) {
+  var recogLive = false, quietRestarts = 0;
+  function listen(interruptOnly, isRestart) {
     if (!SR || !open) return;
+    if (!isRestart) quietRestarts = 0;
     var my = convo;
-    try { if (recog) recog.abort(); } catch (e) {}
     clearBuffer();
+    var old = recog;
+    if (old && recogLive) {
+      // Chrome refuses to start a new recogniser while the old one is still closing: wait for it.
+      recog = null;
+      var go = function () { if (go) { go = null; if (my === convo && open) listen(interruptOnly, isRestart); } };
+      old.onend = function () { recogLive = false; if (go) go(); };
+      try { old.abort(); } catch (e) {}
+      setTimeout(function () { recogLive = false; if (go) go(); }, 400);
+      if (!interruptOnly) setState("listening", "Listening…");
+      return;
+    }
     var r = recog = new SR();
     r.lang = (voice && voice.lang) || "en-GB";
     r.continuous = true;
@@ -521,18 +549,33 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         }, FINISH_MS);
       }
     };
+    r.onstart = function () { if (r === recog) recogLive = true; };
     r.onerror = function (e) {
+      if (e.error === "audio-capture" && !interruptOnly) setState("idle", "No microphone found. You can type your question instead.");
+      if (e.error === "network" && !interruptOnly) setState("idle", "Voice needs an internet connection. You can type instead.");
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         wrap.classList.add("typing");
         if (!interruptOnly) setState("idle", "Microphone is blocked. You can type your question instead.");
       }
     };
     r.onend = function () {
+      if (r === recog) recogLive = false;
       if (r !== recog || interruptOnly) return;
-      if (!buffer && !finishTimer && my === convo && state === "listening") setState("idle", "Tap to speak, or type below.");
+      if (!buffer && !finishTimer && my === convo && state === "listening") {
+        // the browser stops after some silence: keep listening for about a minute, then rest
+        if (open && quietRestarts++ < 6) listen(false, true);
+        else setState("idle", "Tap to speak, or type below.");
+      }
     };
     if (!interruptOnly) setState("listening", "Listening…");
-    try { r.start(); } catch (e) { if (!interruptOnly) setState("idle"); }
+    var tries = 0;
+    (function start() {
+      try { r.start(); }
+      catch (e) {   // "already started" while the last one closes: try again shortly
+        if (++tries < 5 && r === recog) setTimeout(start, 250);
+        else if (!interruptOnly) setState("idle", "Tap to speak, or type below.");
+      }
+    })();
   }
 
   function askQuestion(text) {
