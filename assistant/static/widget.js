@@ -434,7 +434,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   /* ------------------------------------------------------------ voice (browser only) */
-  // Prefer a US English female voice; neural "Natural"/"Online" voices sound far less robotic.
+  // Prefer a calm British English female voice; neural "Natural"/"Online" voices sound far less robotic.
   var FEMALE = /female|google us english|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
   var voice = null;
   function pickVoice() {
@@ -443,7 +443,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     if (!all.length) return null;
     function score(v) {
       var lang = (v.lang || "").toLowerCase().replace("_", "-"), sc = 0;
-      if (lang === "en-us") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
+      if (lang === "en-gb") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
       if (FEMALE.test(v.name)) sc += 30;
       if (/natural|online|neural|premium|enhanced/i.test(v.name)) sc += 20;
       if (/google/i.test(v.name)) sc += 8;
@@ -496,9 +496,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     chunks.forEach(function (c) {
       var u = new SpeechSynthesisUtterance(c);
       talking.push(u);
-      u.lang = "en-US";
+      u.lang = "en-GB";
       try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
-      u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
+      u.rate = 0.92; u.pitch = 0.95; u.volume = 1;   // calmer, more mature
       u.onstart = function () { note("tts-start"); };
       u.onend = function () { if (--left <= 0) { note("tts-end"); finish(); } };
       u.onerror = function (e) {
@@ -597,7 +597,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       return;
     }
     var r = recog = new SR();
-    r.lang = (voice && voice.lang) || "en-US";
+    r.lang = (voice && voice.lang) || "en-GB";
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
