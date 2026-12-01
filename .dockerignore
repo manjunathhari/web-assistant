@@ -1,0 +1,11 @@
+.git
+.github
+data
+notes
+dist
+build
+__pycache__
+.pytest_cache
+config.json
+.env
+tests

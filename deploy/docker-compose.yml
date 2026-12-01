@@ -1,0 +1,33 @@
+# Runs the assistant behind the Traefik that is already on the server (Hostinger
+# "Docker and Traefik" VPS template). Traefik gets the HTTPS certificate.
+# Needs in the project's environment:
+#   ASSISTANT_HOST=assistant.example.com
+#   ASSISTANT_MASTER_KEY=<a Fernet key; keep a copy, it unlocks the saved API keys>
+services:
+  app:
+    # Published by the "Docker image" workflow. Pin a commit tag for repeatable deploys.
+    image: ${ASSISTANT_IMAGE:-ghcr.io/manjunathhari/web-assistant:main}
+    restart: unless-stopped
+    environment:
+      ASSISTANT_MASTER_KEY: ${ASSISTANT_MASTER_KEY:?set ASSISTANT_MASTER_KEY}
+      TRUST_PROXY: "1"            # Traefik sets X-Forwarded-For / -Proto
+      FORWARDED_ALLOW_IPS: "*"    # only Traefik can reach this container (no published port)
+      SECURE_COOKIES: "1"
+    volumes:
+      - data:/app/data
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=web-assistant-edge
+      - traefik.http.routers.web-assistant.rule=Host(`${ASSISTANT_HOST:?set ASSISTANT_HOST}`)
+      - traefik.http.routers.web-assistant.entrypoints=websecure
+      - traefik.http.routers.web-assistant.tls.certresolver=letsencrypt
+      - traefik.http.services.web-assistant.loadbalancer.server.port=4800
+    networks:
+      - edge
+
+volumes:
+  data:
+
+networks:
+  edge:
+    name: web-assistant-edge
