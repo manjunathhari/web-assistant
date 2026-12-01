@@ -22,19 +22,27 @@
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{width:64px;height:64px;border-radius:50%;border:0;cursor:pointer;display:block;margin-left:auto;\
-background:radial-gradient(circle at 35% 30%,#e0f2ff 0,#7cc4ff 18%,#3b82f6 45%,#4c1d95 100%);\
-box-shadow:0 0 18px 4px rgba(96,165,250,.55),0 6px 20px rgba(0,0,0,.25);animation:float 4s ease-in-out infinite;\
-transition:transform .2s}\
+.orb{width:72px;height:72px;border-radius:50%;border:1.5px solid rgba(56,189,248,.55);cursor:pointer;display:block;\
+margin-left:auto;padding:0;background:radial-gradient(circle at 50% 45%,#0c1f3f 0,#071229 60%,#020617 100%);\
+box-shadow:0 0 16px 3px rgba(56,189,248,.45),inset 0 0 14px rgba(56,189,248,.25),0 6px 20px rgba(0,0,0,.35);\
+animation:float 4s ease-in-out infinite,breathe 3s ease-in-out infinite;transition:transform .2s}\
+.orb svg{width:100%;height:100%;display:block;overflow:visible}\
+.orb .line{fill:none;stroke:#7dd3fc;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;\
+filter:drop-shadow(0 0 2px #38bdf8) drop-shadow(0 0 5px #0ea5e9)}\
+.orb .node{fill:#e0f2fe;filter:drop-shadow(0 0 3px #38bdf8)}\
 .orb:hover{transform:scale(1.07)}\
 .orb:focus-visible{outline:3px solid #fff;outline-offset:3px}\
-.listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 28px 10px rgba(52,211,153,.6)}\
-.thinking .orb{animation:spin 1.4s linear infinite;filter:hue-rotate(60deg)}\
-.speaking .orb{animation:glow .6s ease-in-out infinite alternate}\
+.listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 30px 10px rgba(34,211,238,.6),inset 0 0 18px rgba(34,211,238,.4)}\
+.listening .orb .line{stroke:#a5f3fc}\
+.thinking .orb .line{stroke-dasharray:6 4;animation:flow .9s linear infinite}\
+.thinking .orb .node{animation:blink .6s ease-in-out infinite alternate}\
+.speaking .orb{animation:glow .5s ease-in-out infinite alternate}\
 @keyframes float{50%{transform:translateY(-5px)}}\
-@keyframes pulse{50%{transform:scale(1.12)}}\
-@keyframes spin{to{transform:rotate(360deg)}}\
-@keyframes glow{to{box-shadow:0 0 34px 14px rgba(167,139,250,.7)}}\
+@keyframes breathe{50%{box-shadow:0 0 24px 7px rgba(56,189,248,.6),inset 0 0 16px rgba(56,189,248,.35),0 6px 20px rgba(0,0,0,.35)}}\
+@keyframes pulse{50%{transform:scale(1.1)}}\
+@keyframes flow{to{stroke-dashoffset:-20}}\
+@keyframes blink{to{opacity:.25}}\
+@keyframes glow{to{box-shadow:0 0 38px 14px rgba(56,189,248,.75),inset 0 0 22px rgba(125,211,252,.5)}}\
 .panel{display:none;width:min(340px,calc(100vw - 48px));margin-bottom:12px;background:#0f172a;color:#e2e8f0;\
 border-radius:16px;padding:14px 14px 10px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45}\
 .open .panel{display:block}\
@@ -59,7 +67,14 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     <button class="mic" type="button">🎤 Tap to speak</button>\
     <form><input placeholder="Type your question…" aria-label="Your question"><button class="send">Ask</button></form>\
   </div>\
-  <button class="orb" aria-label="Ask our AI assistant"></button>\
+  <button class="orb" aria-label="Ask our AI assistant"><svg viewBox="0 0 64 64" aria-hidden="true">\
+<path class="line" d="M31 15C26 11 19 12 17 17C12 18 10 24 12 28C9 32 10 38 14 40C14 45 19 49 24 48C27 51 30 51 31 49Z"/>\
+<path class="line" d="M33 15C38 11 45 12 47 17C52 18 54 24 52 28C55 32 54 38 50 40C50 45 45 49 40 48C37 51 34 51 33 49Z"/>\
+<path class="line" d="M17 17C20 20 23 20 25 18M12 28C16 29 19 27 20 24M14 40C18 39 20 36 20 33M24 48C24 44 27 42 29 42M24 26C27 27 28 30 27 33"/>\
+<path class="line" d="M38 20H44L47 23M36 30H45L48 27M38 38H43L46 41M41 30V34"/>\
+<circle class="node" cx="47" cy="23" r="1.6"/><circle class="node" cx="48" cy="27" r="1.6"/>\
+<circle class="node" cx="46" cy="41" r="1.6"/><circle class="node" cx="41" cy="34" r="1.6"/><circle class="node" cx="36" cy="30" r="1.3"/>\
+</svg></button>\
 </div>';
 
   var $ = function (s) { return root.querySelector(s); };
