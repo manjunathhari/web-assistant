@@ -6,6 +6,7 @@ Public (what visitors' browsers use):
     GET  /widget.js      the orb. The site owner adds one <script> tag to their website.
     GET  /api/config     greeting and appointment details for the orb
     POST /api/ask        a visitor's question -> spoken answer
+    GET  /api/graph      dots and links drawn inside the orb (page titles only, no note text)
 
 Behind the admin login (/admin): settings and API keys, the pages table, notes
 (review, edit, delete, add), file uploads, update schedule and "Update now",
@@ -127,6 +128,11 @@ def public_config():
     s = db.get_settings()
     return {"name": s["assistant_name"], "greeting": s["greeting"],
             "appointment_text": s["appointment_text"], "appointment_url": s["appointment_url"]}
+
+
+@app.get("/api/graph")
+def public_graph():
+    return JSONResponse(notes.public_graph(), headers={"Cache-Control": "public, max-age=300"})
 
 
 def rate_limited(ip):

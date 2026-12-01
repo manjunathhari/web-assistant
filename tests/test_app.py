@@ -216,3 +216,14 @@ def test_database_and_key_files_are_private(client):
     client.post("/admin/api/settings", json={"anthropic_api_key": "sk-ant-x1234"}, headers=H)
     for path in [db.DB_PATH, secrets_store.key_path()]:
         assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
+
+
+def test_orb_graph_is_public_without_note_text(client):
+    from assistant import notes
+    notes.add_note("Knee surgery", "Secret price list 12345", "page", "https://x.test/knee/")
+    notes.add_upload("prices.txt", b"Private upload text 999")
+    r = client.get("/api/graph")
+    assert r.status_code == 200
+    assert "12345" not in r.text and "999" not in r.text and "prices" not in r.text
+    labels = {n["group"]: n["label"] for n in r.json()["nodes"]}
+    assert labels == {"website": "Knee surgery", "files": ""}

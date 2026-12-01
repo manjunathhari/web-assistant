@@ -1,9 +1,13 @@
 /* Website assistant orb.
    Add to any website, just before </body>:
      <script src="https://YOUR-ASSISTANT-SERVER/widget.js" defer></script>
-   Visitors see only a glowing orb. Click it: it says the greeting, listens through the
-   visitor's microphone, and speaks the answer through their speakers. If the browser
-   has no speech recognition (e.g. Firefox), a small text box is shown instead. */
+   Visitors see only a glowing glass sphere. Inside it float soft dots, one per page of the
+   website, joined by the site's own links. Click it: it says the greeting, listens through
+   the visitor's microphone, and speaks the answer through their speakers.
+   When a question is asked the sphere opens into a full-page galaxy of the site with a
+   message board on the side, and the dot of the page that holds the answer lights up and
+   the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
+   recognition (e.g. Firefox), a small text box is shown instead. */
 (function () {
   if (window.__webAssistantOrb) return;
   window.__webAssistantOrb = true;
@@ -12,46 +16,75 @@
   var API = (script && script.getAttribute("data-api")) || (script ? new URL(script.src).origin : "");
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var synth = window.speechSynthesis;
+  var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var cfg = { name: "Assistant", greeting: "How may I help you?", appointment_text: "", appointment_url: "" };
-  var history = [], open = false, state = "idle", recog = null, convo = 0;
+  var history = [], open = false, full = false, state = "idle", recog = null, convo = 0;
 
   var host = document.createElement("div");
-  host.style.cssText = "position:fixed;right:24px;bottom:24px;z-index:2147483000;";
+  var HOST_SMALL = "position:fixed;right:24px;bottom:24px;z-index:2147483000;";
+  var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
+  host.style.cssText = HOST_SMALL;
   var root = host.attachShadow({ mode: "open" });
   root.innerHTML = '\
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{width:64px;height:64px;border-radius:50%;border:0;cursor:pointer;display:block;margin-left:auto;\
-background:radial-gradient(circle at 35% 30%,#e0f2ff 0,#7cc4ff 18%,#3b82f6 45%,#4c1d95 100%);\
-box-shadow:0 0 18px 4px rgba(96,165,250,.55),0 6px 20px rgba(0,0,0,.25);animation:float 4s ease-in-out infinite;\
-transition:transform .2s}\
+.orb{position:relative;width:76px;height:76px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
+overflow:hidden;border:1px solid rgba(186,230,253,.6);\
+background:radial-gradient(circle at 50% 50%,rgba(14,165,233,.05) 0,rgba(14,165,233,.12) 60%,rgba(56,189,248,.38) 100%);\
+-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);\
+box-shadow:0 0 18px 3px rgba(56,189,248,.45),inset 0 0 16px rgba(125,211,252,.35);\
+animation:float 4s ease-in-out infinite,breathe 3s ease-in-out infinite;transition:transform .2s}\
+.orb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}\
+.orb::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;\
+background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.75) 0,rgba(255,255,255,.18) 13%,transparent 26%),\
+radial-gradient(circle at 70% 82%,rgba(186,230,253,.25) 0,transparent 30%)}\
 .orb:hover{transform:scale(1.07)}\
 .orb:focus-visible{outline:3px solid #fff;outline-offset:3px}\
-.listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 28px 10px rgba(52,211,153,.6)}\
-.thinking .orb{animation:spin 1.4s linear infinite;filter:hue-rotate(60deg)}\
-.speaking .orb{animation:glow .6s ease-in-out infinite alternate}\
+.listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 30px 10px rgba(34,211,238,.6),inset 0 0 20px rgba(34,211,238,.45)}\
+.speaking .orb{animation:glow .5s ease-in-out infinite alternate}\
 @keyframes float{50%{transform:translateY(-5px)}}\
-@keyframes pulse{50%{transform:scale(1.12)}}\
-@keyframes spin{to{transform:rotate(360deg)}}\
-@keyframes glow{to{box-shadow:0 0 34px 14px rgba(167,139,250,.7)}}\
+@keyframes breathe{50%{box-shadow:0 0 26px 7px rgba(56,189,248,.6),inset 0 0 18px rgba(125,211,252,.45)}}\
+@keyframes pulse{50%{transform:scale(1.1)}}\
+@keyframes glow{to{box-shadow:0 0 38px 14px rgba(56,189,248,.75),inset 0 0 24px rgba(125,211,252,.55)}}\
+.stage{display:none;position:absolute;inset:0;background:radial-gradient(ellipse at 40% 45%,#0b1a36 0,#050b1c 55%,#01030b 100%);\
+animation:fadein .45s ease-out}\
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}\
+.stage canvas:active{cursor:grabbing}\
+.full .stage{display:block}\
+.full .orb{display:none}\
+@keyframes fadein{from{opacity:0;transform:scale(.96)}}\
+.tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
+background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
+.hint{position:absolute;left:18px;bottom:14px;color:rgba(186,230,253,.55);font-size:12px}\
+.shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
+background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
 .panel{display:none;width:min(340px,calc(100vw - 48px));margin-bottom:12px;background:#0f172a;color:#e2e8f0;\
 border-radius:16px;padding:14px 14px 10px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45}\
 .open .panel{display:block}\
+.full .panel{position:absolute;right:16px;top:16px;bottom:16px;width:min(360px,40vw);margin:0;display:flex;flex-direction:column;\
+background:rgba(15,23,42,.82);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(125,211,252,.2)}\
+.full .log{flex:1;max-height:none}\
+@media (max-width:700px){.full .panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;height:46%}.hint{display:none}}\
 .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600}\
 .x{background:none;border:0;color:#94a3b8;font-size:20px;cursor:pointer;line-height:1}\
 .log{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}\
 .m{padding:8px 11px;border-radius:12px;max-width:90%;white-space:pre-wrap;word-wrap:break-word}\
 .a{background:#1e293b;align-self:flex-start}.q{background:#2563eb;color:#fff;align-self:flex-end}\
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}\
+.chip{border:1px solid rgba(125,211,252,.45);background:rgba(14,165,233,.12);color:#bae6fd;border-radius:999px;\
+padding:3px 9px;font-size:12px;cursor:pointer}\
 .status{font-size:12px;color:#94a3b8;min-height:18px;margin-top:8px}\
 .book{display:inline-block;margin-top:6px;background:#22c55e;color:#04210f;font-weight:600;padding:7px 12px;\
 border-radius:999px;text-decoration:none}\
 form{display:none;gap:6px;margin-top:6px}.typing form{display:flex}\
 input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:8px 10px;font-size:15px}\
 .send{border:0;border-radius:10px;background:#2563eb;color:#fff;padding:0 12px;cursor:pointer}\
-.mic{border:0;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px}\
+.mic{border:0;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px;align-self:flex-start}\
 </style>\
 <div class="wrap">\
+  <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
+    <button class="shut" aria-label="Close">×</button><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
   <div class="panel" role="dialog" aria-label="Website assistant">\
     <div class="top"><span class="title"></span><button class="x" aria-label="Close">×</button></div>\
     <div class="log" aria-live="polite"></div>\
@@ -59,14 +92,282 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     <button class="mic" type="button">🎤 Tap to speak</button>\
     <form><input placeholder="Type your question…" aria-label="Your question"><button class="send">Ask</button></form>\
   </div>\
-  <button class="orb" aria-label="Ask our AI assistant"></button>\
+  <button class="orb" aria-label="Ask our AI assistant"><canvas class="mini"></canvas></button>\
 </div>';
 
   var $ = function (s) { return root.querySelector(s); };
   var wrap = $(".wrap"), log = $(".log"), statusEl = $(".status"), micBtn = $(".mic"), form = $("form"), input = $("input");
+  var tip = $(".tip");
   if (!SR) wrap.classList.add("typing");
   micBtn.style.display = SR ? "inline-block" : "none";
 
+  /* ------------------------------------------------------------ the galaxy of the site */
+  var G = { nodes: [], links: [], byId: {}, adj: {} };
+
+  function setGraph(data) {
+    var nodes = (data && data.nodes) || [], links = (data && data.links) || [];
+    if (!nodes.length) {   // nothing indexed yet: a quiet placeholder constellation
+      for (var i = 0; i < 36; i++) nodes.push({ id: -1 - i, label: "", group: "website" });
+      links = [];
+    }
+    G = { nodes: [], links: [], byId: {}, adj: {} };
+    nodes.forEach(function (n) {
+      var o = { id: n.id, label: n.label || "", group: n.group, deg: 0, i: G.nodes.length };
+      G.nodes.push(o); G.byId[o.id] = o; G.adj[o.id] = [];
+    });
+    links.forEach(function (l) {
+      var a = G.byId[l.source], b = G.byId[l.target];
+      if (!a || !b) return;
+      G.links.push([a, b]); a.deg++; b.deg++;
+      G.adj[a.id].push(b.id); G.adj[b.id].push(a.id);
+    });
+    if (!links.length && nodes[0] && nodes[0].id < 0) placeholderLinks();
+    layout();
+  }
+
+  function placeholderLinks() {
+    sphereSeed();
+    G.nodes.forEach(function (a) {
+      var near = G.nodes.filter(function (b) { return b !== a; })
+        .sort(function (p, q) { return dist2(a, p) - dist2(a, q); }).slice(0, 2);
+      near.forEach(function (b) {
+        if (G.adj[a.id].indexOf(b.id) < 0) { G.links.push([a, b]); G.adj[a.id].push(b.id); G.adj[b.id].push(a.id); a.deg++; b.deg++; }
+      });
+    });
+  }
+
+  function dist2(a, b) { var x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return x * x + y * y + z * z; }
+
+  function sphereSeed() {
+    var n = G.nodes.length;
+    G.nodes.forEach(function (o, i) {   // spread evenly over a sphere (golden spiral), a little depth
+      var y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), t = i * 2.39996, d = 0.55 + 0.45 * Math.random();
+      o.x = Math.cos(t) * r * d; o.y = y * d; o.z = Math.sin(t) * r * d;
+    });
+  }
+
+  function layout() {   // small 3D force layout, then fit inside the unit sphere
+    var N = G.nodes, n = N.length;
+    if (N.length && N[0].x === undefined) sphereSeed();
+    if (G.links.length && N[0].id >= 0) {
+      var k = 0.9 / Math.cbrt(n), iters = Math.max(20, Math.min(160, Math.floor(4e6 / (n * n + 1))));
+      for (var it = 0; it < iters; it++) {
+        var step = 0.08 * (1 - it / iters) + 0.004;
+        N.forEach(function (o) { o.dx = -o.x * 0.05; o.dy = -o.y * 0.05; o.dz = -o.z * 0.05; });
+        for (var i = 0; i < n; i++) for (var j = i + 1; j < n; j++) {
+          var a = N[i], b = N[j], x = a.x - b.x, y = a.y - b.y, z = a.z - b.z, d = x * x + y * y + z * z + 1e-4;
+          var f = k * k / d;
+          a.dx += x * f; a.dy += y * f; a.dz += z * f; b.dx -= x * f; b.dy -= y * f; b.dz -= z * f;
+        }
+        G.links.forEach(function (l) {
+          var a = l[0], b = l[1], x = a.x - b.x, y = a.y - b.y, z = a.z - b.z, d = Math.sqrt(x * x + y * y + z * z) + 1e-4;
+          var f = d / k * 0.5;
+          a.dx -= x * f; a.dy -= y * f; a.dz -= z * f; b.dx += x * f; b.dy += y * f; b.dz += z * f;
+        });
+        N.forEach(function (o) {
+          var m = Math.sqrt(o.dx * o.dx + o.dy * o.dy + o.dz * o.dz) + 1e-9, s = Math.min(m, step) / m;
+          o.x += o.dx * s; o.y += o.dy * s; o.z += o.dz * s;
+        });
+      }
+    }
+    var cx = 0, cy = 0, cz = 0;
+    N.forEach(function (o) { cx += o.x; cy += o.y; cz += o.z; });
+    cx /= n || 1; cy /= n || 1; cz /= n || 1;
+    var radii = N.map(function (o) { o.x -= cx; o.y -= cy; o.z -= cz; return Math.sqrt(o.x * o.x + o.y * o.y + o.z * o.z); })
+      .sort(function (a, b) { return a - b; });
+    var r = radii[Math.floor(radii.length * 0.92)] || 1;
+    N.forEach(function (o) {
+      o.x /= r; o.y /= r; o.z /= r;
+      var m = Math.sqrt(o.x * o.x + o.y * o.y + o.z * o.z);
+      if (m > 1.05) { o.x *= 1.05 / m; o.y *= 1.05 / m; o.z *= 1.05 / m; }
+      o.tw = Math.random() * 6.28;
+    });
+  }
+
+  /* A view draws the galaxy on one canvas: the small one inside the orb, or the full page. */
+  function View(canvas, big) {
+    var v = this, ctx = canvas.getContext("2d");
+    v.rotY = Math.random() * 6; v.rotX = 0.35; v.spin = calm ? 0.0006 : 0.0025;
+    v.dist = big ? 3.4 : 2.3; v.tDist = v.dist;
+    v.f = { x: 0, y: 0, z: 0 }; v.tf = { x: 0, y: 0, z: 0 };
+    v.lit = {}; v.focus = null; v.hover = null; v.held = 0; v.sparks = [];
+    v.pts = [];
+
+    v.resize = function () {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2), w = canvas.clientWidth, h = canvas.clientHeight;
+      canvas.width = Math.max(1, w * dpr); canvas.height = Math.max(1, h * dpr);
+      v.w = w; v.h = h; v.dpr = dpr;
+    };
+
+    v.light = function (ids, fly) {   // ids: note ids that answered; fly: move the camera to the first one
+      v.lit = {};
+      ids.forEach(function (id) {
+        if (!G.byId[id]) return;
+        v.lit[id] = 2;
+        G.adj[id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
+      });
+      var target = fly && G.byId[ids[0]];
+      v.focus = target ? target.id : null;
+      if (target) { v.tf = { x: target.x, y: target.y, z: target.z }; v.tDist = 1.35; }
+      else if (ids.length) { v.tf = { x: 0, y: 0, z: 0 }; v.tDist = 3.0; }
+      if (calm) { v.f = { x: v.tf.x, y: v.tf.y, z: v.tf.z }; v.dist = v.tDist; }
+    };
+
+    v.reset = function () { v.lit = {}; v.focus = null; v.tf = { x: 0, y: 0, z: 0 }; v.tDist = big ? 3.4 : 2.3; };
+
+    function project() {
+      var cy = Math.cos(v.rotY), sy = Math.sin(v.rotY), cx = Math.cos(v.rotX), sx = Math.sin(v.rotX);
+      var F = Math.min(v.w, v.h) * (big ? 0.95 : 0.9), ox = v.w / 2, oy = v.h / 2;
+      if (big && full && v.w > 700) ox = (v.w - Math.min(390, v.w * 0.42)) / 2;   // keep clear of the side board
+      if (big && full && v.w <= 700) oy = v.h * 0.27;
+      v.pts = G.nodes.map(function (o) {
+        var x = o.x - v.f.x, y = o.y - v.f.y, z = o.z - v.f.z;
+        var x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+        var y1 = y * cx - z1 * sx, z2 = y * sx + z1 * cx + v.dist;
+        var s = z2 > 0.12 ? F / z2 : 0;
+        return { o: o, x: ox + x1 * s, y: oy + y1 * s, z: z2, s: s };
+      });
+    }
+
+    v.draw = function (t) {
+      var dpr = v.dpr, lerp = calm ? 1 : 0.06;
+      if (Date.now() > v.held) v.rotY += v.spin * (state === "thinking" ? 2.5 : 1);
+      v.f.x += (v.tf.x - v.f.x) * lerp; v.f.y += (v.tf.y - v.f.y) * lerp; v.f.z += (v.tf.z - v.f.z) * lerp;
+      v.dist += (v.tDist - v.dist) * lerp;
+      project();
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, v.w, v.h);
+      var anyLit = false; for (var k in v.lit) { anyLit = true; break; }
+      var unit = Math.min(v.w, v.h) / (big ? 420 : 76);
+      var breathe = state === "listening" ? 0.15 * Math.sin(t / 180) : 0;
+
+      // links
+      ctx.lineWidth = big ? 1 : 0.7;
+      G.links.forEach(function (l) {
+        var a = v.pts[l[0].i], b = v.pts[l[1].i];
+        if (!a.s || !b.s) return;
+        var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
+        var depth = Math.max(0.25, Math.min(1, 3.2 / ((a.z + b.z) / 2)));
+        var alpha = hot ? 0.75 : (anyLit ? 0.07 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
+        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : (big ? "rgba(125,211,252," : "rgba(14,165,233,") + alpha + ")";
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      });
+
+      // signals travel along the links while thinking
+      if (state === "thinking" && G.links.length && Math.random() < (big ? 0.5 : 0.25)) {
+        v.sparks.push({ l: G.links[Math.floor(Math.random() * G.links.length)], p: 0, rev: Math.random() < 0.5 });
+      }
+      v.sparks = v.sparks.filter(function (sp) {
+        sp.p += 0.03;
+        if (sp.p >= 1) return false;
+        var a = v.pts[sp.l[sp.rev ? 1 : 0].i], b = v.pts[sp.l[sp.rev ? 0 : 1].i];
+        if (!a.s || !b.s) return true;
+        var x = a.x + (b.x - a.x) * sp.p, y = a.y + (b.y - a.y) * sp.p;
+        ctx.fillStyle = "rgba(224,242,254,.9)";
+        ctx.beginPath(); ctx.arc(x, y, (big ? 1.8 : 1.1) * Math.max(1, unit * 0.6), 0, 6.283); ctx.fill();
+        return true;
+      });
+
+      // dots, far ones first
+      var order = v.pts.filter(function (p) { return p.s; }).sort(function (a, b) { return b.z - a.z; });
+      order.forEach(function (p) {
+        var o = p.o, lit = v.lit[o.id] || 0;
+        var r = (big ? 2.2 : 1.25) * unit * Math.sqrt(3 / p.z) * (1 + Math.min(o.deg, 9) * 0.06);
+        var depth = Math.max(0.3, Math.min(1, 3 / p.z));
+        var tw = 0.08 * Math.sin(t / 700 + o.tw);
+        var a = (anyLit && !lit ? 0.18 : 0.5) * depth + tw + breathe;
+        var col = o.group === "files" ? "196,181,253" : (big ? "186,230,253" : "14,165,233");
+        if (lit === 2) {
+          var pulse = 1 + 0.25 * Math.sin(t / (state === "speaking" ? 120 : 300));
+          var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 7 * pulse);
+          g.addColorStop(0, "rgba(125,211,252,.55)"); g.addColorStop(1, "rgba(56,189,248,0)");
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r * 7 * pulse, 0, 6.283); ctx.fill();
+          r *= 1.9; a = 0.95;
+          col = "224,242,254";
+        } else if (lit === 1) { r *= 1.25; a = 0.7; }
+        if (o.id === v.hover) { r *= 1.4; a = Math.max(a, 0.85); }
+        ctx.fillStyle = "rgba(" + col + "," + Math.max(0.05, Math.min(1, a)) + ")";
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.283); ctx.fill();
+        if (big) {   // a faint halo keeps the dots soft rather than bold
+          ctx.fillStyle = "rgba(" + col + "," + Math.max(0, a * 0.18) + ")";
+          ctx.beginPath(); ctx.arc(p.x, p.y, r * 2.4, 0, 6.283); ctx.fill();
+        }
+      });
+
+      if (big) {
+        var show = v.hover != null ? v.hover : v.focus;
+        var sp = show != null && G.byId[show] && v.pts[G.byId[show].i];
+        if (sp && sp.s && sp.o.label) {
+          tip.textContent = sp.o.label; tip.style.display = "block";
+          tip.style.left = sp.x + "px"; tip.style.top = sp.y + "px";
+        } else tip.style.display = "none";
+      }
+    };
+
+    v.pick = function (mx, my) {
+      var best = null, bd = 18 * 18;
+      v.pts.forEach(function (p) {
+        if (!p.s) return;
+        var d = (p.x - mx) * (p.x - mx) + (p.y - my) * (p.y - my);
+        if (d < bd) { bd = d; best = p.o; }
+      });
+      return best;
+    };
+    v.resize();
+  }
+
+  var mini = new View($(".mini"), false), big = new View($(".big"), true);
+  var running = false;
+  function frame(t) {
+    if (full) big.draw(t); else mini.draw(t);
+    requestAnimationFrame(frame);
+  }
+  window.addEventListener("resize", function () { mini.resize(); big.resize(); });
+
+  // drag to turn, wheel or pinch to zoom, tap a dot to fly to it (full page only)
+  (function () {
+    var c = $(".big"), ptrs = {}, last = null, moved = 0, pinch = 0;
+    c.addEventListener("pointerdown", function (e) {
+      ptrs[e.pointerId] = { x: e.clientX, y: e.clientY }; moved = 0; last = { x: e.clientX, y: e.clientY };
+      try { c.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    c.addEventListener("pointermove", function (e) {
+      var r = c.getBoundingClientRect();
+      if (!ptrs[e.pointerId]) {
+        var o = big.pick(e.clientX - r.left, e.clientY - r.top);
+        big.hover = o ? o.id : null; return;
+      }
+      ptrs[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var ids = Object.keys(ptrs);
+      if (ids.length === 2) {
+        var a = ptrs[ids[0]], b = ptrs[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch) big.tDist = big.dist = Math.max(0.6, Math.min(6, big.dist * pinch / d));
+        pinch = d; moved = 99; return;
+      }
+      var dx = e.clientX - last.x, dy = e.clientY - last.y;
+      moved += Math.abs(dx) + Math.abs(dy);
+      big.rotY += dx * 0.006; big.rotX = Math.max(-1.3, Math.min(1.3, big.rotX + dy * 0.006));
+      big.held = Date.now() + 4000;
+      last = { x: e.clientX, y: e.clientY };
+    });
+    function up(e) {
+      var r = c.getBoundingClientRect();
+      if (ptrs[e.pointerId] && moved < 6 && Object.keys(ptrs).length === 1) {
+        var o = big.pick(e.clientX - r.left, e.clientY - r.top);
+        if (o && o.id >= 0) big.light([o.id], true); else big.reset();
+      }
+      delete ptrs[e.pointerId]; pinch = 0;
+    }
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("pointerleave", function () { big.hover = null; });
+    c.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      big.tDist = Math.max(0.6, Math.min(6, big.tDist * (e.deltaY > 0 ? 1.12 : 0.89)));
+    }, { passive: false });
+  })();
+
+  /* ------------------------------------------------------------ conversation */
   function setState(s, msg) {
     state = s;
     wrap.classList.remove("listening", "thinking", "speaking");
@@ -74,7 +375,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     statusEl.textContent = msg || "";
   }
 
-  function add(cls, text, bookUrl) {
+  function add(cls, text, bookUrl, chips) {
     var d = document.createElement("div");
     d.className = "m " + cls;
     d.textContent = text;
@@ -83,6 +384,16 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       a.className = "book"; a.href = bookUrl; a.target = "_blank"; a.rel = "noopener";
       a.textContent = "Book an appointment";
       d.appendChild(document.createElement("br")); d.appendChild(a);
+    }
+    if (chips && chips.length) {
+      var box = document.createElement("div"); box.className = "chips";
+      chips.forEach(function (id) {
+        var b = document.createElement("button"); b.className = "chip"; b.type = "button";
+        b.textContent = G.byId[id].label;
+        b.addEventListener("click", function () { goFull(); big.light([id], true); });
+        box.appendChild(b);
+      });
+      d.appendChild(box);
     }
     log.appendChild(d);
     log.scrollTop = log.scrollHeight;
@@ -125,6 +436,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   function askQuestion(text) {
+    goFull();
     add("q", text);
     setState("thinking", "Thinking…");
     var my = convo;
@@ -136,7 +448,13 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         if (my !== convo) return;
         var j = res.j;
         var answer = res.ok ? j.answer : (j.error || j.detail || "Sorry, something went wrong.");
-        add("a", answer, j.intent === "not_covered" ? j.appointment_url : "");
+        // as in the Knowledge Galaxy: small talk moves nothing, one page flies to it,
+        // several pages light up together without flying
+        var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
+        if (src.length) big.light(src, src.length === 1);
+        else if (res.ok && j.intent === "not_covered") big.reset();
+        var named = src.filter(function (id) { return G.byId[id].label; });
+        add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null);
         if (res.ok) history.push({ q: text, a: answer });
         speak(answer, function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
       })
@@ -145,6 +463,29 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var msg = "Sorry, I can't connect right now. Please try again later.";
         add("a", msg); speak(msg);
       });
+  }
+
+  var savedOverflow = "";
+  function goFull() {
+    if (full) return;
+    full = true;
+    host.style.cssText = HOST_FULL;
+    wrap.classList.add("full");
+    savedOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    big.resize();
+    big.rotY = mini.rotY; big.rotX = mini.rotX; big.dist = 1.2;   // grow out of the sphere
+  }
+
+  function leaveFull() {
+    if (!full) return;
+    full = false;
+    host.style.cssText = HOST_SMALL;
+    wrap.classList.remove("full");
+    document.documentElement.style.overflow = savedOverflow;
+    tip.style.display = "none";
+    mini.rotY = big.rotY;
+    big.reset();
   }
 
   function openPanel() {
@@ -160,6 +501,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   function closePanel() {
     open = false; convo++;
     wrap.classList.remove("open");
+    leaveFull();
     try { if (recog) recog.abort(); } catch (e) {}
     if (synth) synth.cancel();
     setState("idle");
@@ -167,6 +509,8 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
 
   $(".orb").addEventListener("click", function () { open ? closePanel() : openPanel(); });
   $(".x").addEventListener("click", closePanel);
+  $(".shut").addEventListener("click", closePanel);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
   micBtn.addEventListener("click", function () { if (synth) synth.cancel(); listen(); });
   form.addEventListener("submit", function (e) {
     e.preventDefault();
@@ -176,7 +520,14 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
 
   fetch(API + "/api/config").then(function (r) { return r.json(); })
     .then(function (c) { for (var k in c) if (c[k]) cfg[k] = c[k]; }).catch(function () {});
+  setGraph(null);
+  fetch(API + "/api/graph").then(function (r) { return r.json(); })
+    .then(function (g) { if (g && g.nodes && g.nodes.length) setGraph(g); }).catch(function () {});
 
   (document.body ? Promise.resolve() : new Promise(function (r) { document.addEventListener("DOMContentLoaded", r); }))
-    .then(function () { document.body.appendChild(host); });
+    .then(function () {
+      document.body.appendChild(host);
+      mini.resize(); big.resize();
+      if (!running) { running = true; requestAnimationFrame(frame); }
+    });
 })();
