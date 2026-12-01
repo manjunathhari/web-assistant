@@ -51,9 +51,9 @@ def test_notes_follow_pages_and_respect_owner(site, fresh_db):
 
 def test_run_update_reports_updated_and_builds_galaxy(site, fresh_db, monkeypatch, tmp_path):
     import build
-    monkeypatch.setattr(build, "GRAPH_JS", str(tmp_path / "viewer" / "graph-data.js"))
-    monkeypatch.setattr(build, "NOTES_JSON", str(tmp_path / "data" / "notes.json"))
-    monkeypatch.setattr(build, "META_JSON", str(tmp_path / "data" / "meta.json"))
+    for name in ("GRAPH_JS", "NOTES_JSON", "META_JSON", "ROOT"):
+        monkeypatch.setattr(build, name, getattr(build, name))   # restored after the test
+    monkeypatch.setattr(notes, "ROOT", str(tmp_path))
     monkeypatch.setattr(webdata, "POLITE_DELAY", 0)
     base, _ = site
     db.set_settings({"site_url": base})

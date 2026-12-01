@@ -42,6 +42,14 @@ python -m assistant.app            # http://0.0.0.0:4800  (set HOST / PORT to ch
 
 On first start the server prints a one-time **setup code** (also saved in `data/setup-code.txt`). Open `/admin`, enter the code, and create the owner login.
 
+### Windows .exe (for testing on a PC)
+
+Every push to `main` builds `WebAssistant.exe` on GitHub: open the repo's **Actions** tab, pick the latest "Windows exe" run, and download **WebAssistant-windows** under Artifacts. Put the .exe in its own folder and double-click it. It starts the assistant on your PC only (`http://127.0.0.1:4800`), opens the admin page, and keeps everything in a `data` folder next to it. The one-time setup code is in the black window and in `data\setup-code.txt`. Close the black window to stop it.
+
+Windows may warn that the app is from an unknown publisher (it isn't code-signed): click **More info**, then **Run anyway**.
+
+To build it yourself on Windows: `pip install -r requirements.txt pyinstaller` then `pyinstaller assistant.spec`.
+
 ### What the owner can do in /admin
 
 - **Settings**: website address, AI provider (Claude or Gemini), API keys, assistant name, greeting, appointment link and message.

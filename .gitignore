@@ -13,3 +13,6 @@ data/setup-code.txt
 .pytest_cache/
 # Made by the assistant from website pages
 notes/
+# PyInstaller output
+build/
+dist/
