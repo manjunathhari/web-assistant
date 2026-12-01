@@ -7,8 +7,12 @@
    When a question is asked the sphere opens into a full-page galaxy of the site with a
    message board on the side, and the dot of the page that holds the answer lights up and
    the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
-   recognition (e.g. Firefox), a small text box is shown instead. */
+   recognition (e.g. Firefox), a small text box is shown instead.
+   Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
+   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
 (function () {
+  // How long to wait after the visitor pauses before sending what they said (ms).
+  var FINISH_MS = 900;
   if (window.__webAssistantOrb) return;
   window.__webAssistantOrb = true;
 
@@ -16,12 +20,19 @@
   var API = (script && script.getAttribute("data-api")) || (script ? new URL(script.src).origin : "");
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var synth = window.speechSynthesis;
+  var MUTED = /[?&]mute=1(&|$)/.test(window.location.search);   // testing: this tab never speaks
+  var STOP_WORDS = /^(stop|wait|cancel|hold on|pause|quiet|enough)$/;
+  // Listen for "stop"/"wait" while speaking only where the mic won't change the audio (desktop).
+  var BARGE_IN = !!(window.matchMedia && window.matchMedia("(pointer: fine)").matches);
   var calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var cfg = { name: "Assistant", greeting: "How may I help you?", appointment_text: "", appointment_url: "" };
   var history = [], open = false, full = false, state = "idle", recog = null, convo = 0;
 
   var host = document.createElement("div");
-  var HOST_SMALL = "position:fixed;right:24px;bottom:24px;z-index:2147483000;";
+  var POS = ((script && script.getAttribute("data-position")) || "bottom-right").toLowerCase();
+  var HOST_SMALL = "position:fixed;bottom:24px;z-index:2147483000;" + (
+    POS === "bottom-center" || POS === "center" ? "left:50%;transform:translateX(-50%);" :
+    POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
   host.style.cssText = HOST_SMALL;
   var root = host.attachShadow({ mode: "open" });
@@ -29,11 +40,11 @@
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{position:relative;width:76px;height:76px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
-overflow:hidden;border:1px solid rgba(186,230,253,.6);\
-background:radial-gradient(circle at 50% 50%,rgba(14,165,233,.05) 0,rgba(14,165,233,.12) 60%,rgba(56,189,248,.38) 100%);\
+.orb{position:relative;width:88px;height:88px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
+overflow:hidden;border:1px solid rgba(125,211,252,.75);\
+background:radial-gradient(circle at 50% 50%,rgba(4,12,32,.78) 0,rgba(6,24,56,.82) 58%,rgba(14,116,184,.7) 100%);\
 -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);\
-box-shadow:0 0 18px 3px rgba(56,189,248,.45),inset 0 0 16px rgba(125,211,252,.35);\
+box-shadow:0 0 22px 6px rgba(56,189,248,.65),inset 0 0 18px rgba(56,189,248,.45);\
 animation:float 4s ease-in-out infinite,breathe 3s ease-in-out infinite;transition:transform .2s}\
 .orb canvas{position:absolute;inset:0;width:100%;height:100%;display:block}\
 .orb::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;\
@@ -44,7 +55,7 @@ radial-gradient(circle at 70% 82%,rgba(186,230,253,.25) 0,transparent 30%)}\
 .listening .orb{animation:pulse 1.1s ease-in-out infinite;box-shadow:0 0 30px 10px rgba(34,211,238,.6),inset 0 0 20px rgba(34,211,238,.45)}\
 .speaking .orb{animation:glow .5s ease-in-out infinite alternate}\
 @keyframes float{50%{transform:translateY(-5px)}}\
-@keyframes breathe{50%{box-shadow:0 0 26px 7px rgba(56,189,248,.6),inset 0 0 18px rgba(125,211,252,.45)}}\
+@keyframes breathe{50%{box-shadow:0 0 32px 10px rgba(56,189,248,.8),inset 0 0 22px rgba(56,189,248,.55)}}\
 @keyframes pulse{50%{transform:scale(1.1)}}\
 @keyframes glow{to{box-shadow:0 0 38px 14px rgba(56,189,248,.75),inset 0 0 24px rgba(125,211,252,.55)}}\
 .stage{display:none;position:absolute;inset:0;background:radial-gradient(ellipse at 40% 45%,#0b1a36 0,#050b1c 55%,#01030b 100%);\
@@ -53,6 +64,7 @@ animation:fadein .45s ease-out}\
 .stage canvas:active{cursor:grabbing}\
 .full .stage{display:block}\
 .full .orb{display:none}\
+.center .orb{margin:0 auto}.center .panel{margin-left:auto;margin-right:auto}\
 @keyframes fadein{from{opacity:0;transform:scale(.96)}}\
 .tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
 background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
@@ -99,6 +111,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   var wrap = $(".wrap"), log = $(".log"), statusEl = $(".status"), micBtn = $(".mic"), form = $("form"), input = $("input");
   var tip = $(".tip");
   if (!SR) wrap.classList.add("typing");
+  if (POS === "bottom-center" || POS === "center") wrap.classList.add("center");
   micBtn.style.display = SR ? "inline-block" : "none";
 
   /* ------------------------------------------------------------ the galaxy of the site */
@@ -249,7 +262,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
         var depth = Math.max(0.25, Math.min(1, 3.2 / ((a.z + b.z) / 2)));
         var alpha = hot ? 0.75 : (anyLit ? 0.07 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
-        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : (big ? "rgba(125,211,252," : "rgba(14,165,233,") + alpha + ")";
+        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : "rgba(125,211,252," + alpha + ")";
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       });
 
@@ -276,7 +289,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
         var depth = Math.max(0.3, Math.min(1, 3 / p.z));
         var tw = 0.08 * Math.sin(t / 700 + o.tw);
         var a = (anyLit && !lit ? 0.18 : 0.5) * depth + tw + breathe;
-        var col = o.group === "files" ? "196,181,253" : (big ? "186,230,253" : "14,165,233");
+        var col = o.group === "files" ? "196,181,253" : "186,230,253";
         if (lit === 2) {
           var pulse = 1 + 0.25 * Math.sin(t / (state === "speaking" ? 120 : 300));
           var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 7 * pulse);
@@ -399,40 +412,127 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     log.scrollTop = log.scrollHeight;
   }
 
-  function speak(text, then) {
-    if (!synth) { if (then) then(); return; }
-    synth.cancel();
-    var u = new SpeechSynthesisUtterance(text);
-    u.lang = document.documentElement.lang || "en-US";
-    var done = false, finish = function () { if (!done) { done = true; setState("idle"); if (then) then(); } };
-    u.onend = finish; u.onerror = finish;
-    setState("speaking", "Speaking…");
-    synth.speak(u);
+  /* ------------------------------------------------------------ voice (browser only) */
+  // Prefer a British English female voice; neural "Natural"/"Online" voices sound far less robotic.
+  var FEMALE = /female|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
+  var voice = null;
+  function pickVoice() {
+    if (!synth) return null;
+    var all = synth.getVoices() || [];
+    if (!all.length) return null;
+    function score(v) {
+      var lang = (v.lang || "").toLowerCase().replace("_", "-"), sc = 0;
+      if (lang === "en-gb") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
+      if (FEMALE.test(v.name)) sc += 30;
+      if (/natural|online|neural|premium|enhanced/i.test(v.name)) sc += 20;
+      if (/google/i.test(v.name)) sc += 8;
+      if (/male\b/i.test(v.name) && !/female/i.test(v.name)) sc -= 40;
+      return sc;
+    }
+    var best = null, bs = -1;
+    all.forEach(function (v) { var sc = score(v); if (sc > bs) { bs = sc; best = v; } });
+    return best;
+  }
+  if (synth) {
+    voice = pickVoice();
+    if (synth.addEventListener) synth.addEventListener("voiceschanged", function () { voice = pickVoice(); });
   }
 
-  function listen() {
+  // Whole sentences, queued together, so speech flows instead of stopping and starting.
+  function sentences(text) {
+    var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
+    var out = [], cur = "";
+    parts.forEach(function (p) {
+      p = p.trim(); if (!p) return;
+      if ((cur + " " + p).length < 180) cur = cur ? cur + " " + p : p;
+      else { if (cur) out.push(cur); cur = p; }
+    });
+    if (cur) out.push(cur);
+    return out;
+  }
+
+  // The ONE function that speaks. ?mute=1 in the page address silences this tab completely.
+  function speak(text, then) {
+    var done = false, finish = function () { if (!done) { done = true; setState("idle"); if (then) then(); } };
+    if (MUTED || !synth || !text) { finish(); return; }
+    synth.cancel();
+    if (!voice) voice = pickVoice();
+    var chunks = sentences(text), left = chunks.length;
+    setState("speaking", "Speaking…");
+    chunks.forEach(function (c) {
+      var u = new SpeechSynthesisUtterance(c);
+      u.lang = "en-GB";
+      try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
+      u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
+      u.onend = function () { if (--left <= 0) finish(); };
+      u.onerror = function (e) {
+        if (e && (e.error === "interrupted" || e.error === "canceled")) { done = true; return; }   // cut off on purpose
+        if (--left <= 0) finish();
+      };
+      synth.speak(u);
+    });
+    if (BARGE_IN && SR) listen(true);   // hear "stop" / "wait" while speaking
+  }
+  function shutUp() { if (synth) synth.cancel(); }
+
+  /* Listening. Recognition finalises a phrase at every pause, and people pause mid-sentence,
+     so final results are buffered and sent only after FINISH_MS of quiet. "stop" and "wait"
+     skip the buffer and act at once. */
+  var buffer = "", finishTimer = null;
+  function clearBuffer() { buffer = ""; if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; } }
+
+  function interrupt(word) {
+    clearBuffer();
+    shutUp();
+    convo++;                      // drop any answer still on its way
+    try { if (recog) recog.abort(); } catch (e) {}
+    if (word === "stop") setState("idle", "Stopped. Tap to speak.");
+    else { setState("idle"); listen(); setState("listening", "Waiting… go ahead."); }
+  }
+
+  function listen(interruptOnly) {
     if (!SR || !open) return;
     var my = convo;
     try { if (recog) recog.abort(); } catch (e) {}
-    recog = new SR();
-    recog.lang = document.documentElement.lang || "en-US";
-    recog.interimResults = false;
-    recog.maxAlternatives = 1;
-    var heard = false;
-    recog.onresult = function (e) {
-      heard = true;
-      var text = e.results[0][0].transcript.trim();
-      if (text) askQuestion(text);
-    };
-    recog.onerror = function (e) {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        wrap.classList.add("typing");
-        setState("idle", "Microphone is blocked. You can type your question instead.");
+    clearBuffer();
+    var r = recog = new SR();
+    r.lang = (voice && voice.lang) || "en-GB";
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onresult = function (e) {
+      if (r !== recog) return;
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var t = e.results[i][0].transcript.trim(), word = t.toLowerCase().replace(/[^a-z ]/g, "").trim();
+        if (STOP_WORDS.test(word)) { interrupt(/^(stop|cancel|quiet|enough)/.test(word) ? "stop" : "wait"); return; }
+        if (interruptOnly) continue;   // while speaking, only stop/wait count (never our own voice)
+        if (e.results[i].isFinal && t) buffer = buffer ? buffer + " " + t : t;
+      }
+      if (interruptOnly) return;
+      if (buffer || e.results[e.results.length - 1][0].transcript.trim()) {   // more speech: restart the wait
+        if (finishTimer) clearTimeout(finishTimer);
+        finishTimer = setTimeout(function () {
+          finishTimer = null;
+          if (r !== recog || my !== convo) return;
+          var text = buffer.trim(); buffer = "";
+          if (!text) return;
+          try { r.stop(); } catch (err) {}
+          askQuestion(text);
+        }, FINISH_MS);
       }
     };
-    recog.onend = function () { if (!heard && my === convo && state === "listening") setState("idle", "Tap to speak, or type below."); };
-    setState("listening", "Listening…");
-    try { recog.start(); } catch (e) { setState("idle"); }
+    r.onerror = function (e) {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        wrap.classList.add("typing");
+        if (!interruptOnly) setState("idle", "Microphone is blocked. You can type your question instead.");
+      }
+    };
+    r.onend = function () {
+      if (r !== recog || interruptOnly) return;
+      if (!buffer && !finishTimer && my === convo && state === "listening") setState("idle", "Tap to speak, or type below.");
+    };
+    if (!interruptOnly) setState("listening", "Listening…");
+    try { r.start(); } catch (e) { if (!interruptOnly) setState("idle"); }
   }
 
   function askQuestion(text) {
@@ -503,7 +603,8 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     wrap.classList.remove("open");
     leaveFull();
     try { if (recog) recog.abort(); } catch (e) {}
-    if (synth) synth.cancel();
+    clearBuffer();
+    shutUp();
     setState("idle");
   }
 
@@ -511,7 +612,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   $(".x").addEventListener("click", closePanel);
   $(".shut").addEventListener("click", closePanel);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
-  micBtn.addEventListener("click", function () { if (synth) synth.cancel(); listen(); });
+  micBtn.addEventListener("click", function () { shutUp(); listen(); });
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var t = input.value.trim();
