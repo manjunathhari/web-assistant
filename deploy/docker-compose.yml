@@ -5,8 +5,8 @@
 #   ASSISTANT_MASTER_KEY=<a Fernet key; keep a copy, it unlocks the saved API keys>
 services:
   app:
-    build: https://github.com/manjunathhari/web-assistant.git#main
-    image: web-assistant:main
+    # Published by the "Docker image" workflow. Pin a commit tag for repeatable deploys.
+    image: ${ASSISTANT_IMAGE:-ghcr.io/manjunathhari/web-assistant:main}
     restart: unless-stopped
     environment:
       ASSISTANT_MASTER_KEY: ${ASSISTANT_MASTER_KEY:?set ASSISTANT_MASTER_KEY}

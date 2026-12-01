@@ -116,8 +116,8 @@ For the original Knowledge Galaxy (`server.py`), copy `config.example.json` to `
 ## Run it on a server (Docker + Traefik)
 
 On a VPS that already runs Traefik (e.g. Hostinger's "Ubuntu with Docker and Traefik" template),
-`deploy/docker-compose.yml` builds the image straight from this repository and Traefik gets the
-HTTPS certificate. Set two values in the project's environment:
+`deploy/docker-compose.yml` runs the image that the "Docker image" workflow publishes to
+ghcr.io/manjunathhari/web-assistant, and Traefik gets the HTTPS certificate. Set two values in the project's environment:
 
 - `ASSISTANT_HOST`: the address, e.g. `assistant.example.com` (point its DNS A record at the server)
 - `ASSISTANT_MASTER_KEY`: a Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
