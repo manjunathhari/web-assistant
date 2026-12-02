@@ -514,10 +514,12 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // left a pause of 5 to 7 seconds after the first sentence.
   var PIECE_WORDS = [8, 10, 14, 18, 24, 32];
   function words(t) { return t.split(" ").filter(Boolean); }
+  var CLAUSE_END = /[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/;
   function cutAt(w, max) {   // where to cut a run of words longer than max: after the last comma (or
-    for (var i = Math.min(max, w.length - 3) - 1; i >= 2; i--)   // ; : dash) within max words,
-      if (/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i])) return i + 1;   // else at max words
-    return Math.min(max, w.length);
+    var i;                   // ; : dash) within max words, else the first one up to 6 words past it,
+    for (i = Math.min(max, w.length - 3) - 1; i >= 2; i--) if (CLAUSE_END.test(w[i])) return i + 1;
+    for (i = max; i < Math.min(max + 6, w.length - 3); i++) if (CLAUSE_END.test(w[i])) return i + 1;
+    return Math.min(max, w.length);   // else at max words
   }
   function pieces(text) {
     var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
@@ -526,8 +528,10 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     parts.forEach(function (p) {
       p = p.trim(); if (!/[\p{L}\p{N}]/u.test(p)) return;   // nothing to say (a dash, an emoji)
       var w = words(p);
-      if (cur.length && cur.length + w.length > budget()) { out.push(cur.join(" ")); cur = []; }
-      while (cur.length + w.length > budget() && w.length > 4) {   // one long sentence: cut it up
+      // a very short opener ("Of course!") is not a piece on its own: it would play in a second
+      // while the next one is still being made, leaving a pause
+      if (cur.length >= 5 && cur.length + w.length > budget()) { out.push(cur.join(" ")); cur = []; }
+      while (cur.length + w.length > budget() + 4 && w.length > 4) {   // one long sentence: cut it up
         var n = cutAt(w, budget() - cur.length);
         if (n <= 0) break;
         out.push(cur.concat(w.slice(0, n)).join(" ")); cur = []; w = w.slice(n);
@@ -538,11 +542,15 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     return out;
   }
 
-  // While the answer is being written (usually 3 to 5 seconds), a short line so the visitor is not
+  // While the answer is being written (usually 3 to 5 seconds), two short sentences so she is not
   // left in silence. A few of them, never the same one twice running; made once per visit (and
   // kept by the server for every visitor), so they play at once. data-filler="off" turns them off.
-  var FILLERS = ["Let me look into that for you.", "One moment, I'm getting a little more information for you.",
-    "Let me just check that for you.", "Bear with me a moment.", "Just a moment while I find the details."];
+  var FILLERS = [
+    "Let me look into that for you. I'm just gathering the details now.",
+    "That's a good question. Give me a moment while I find the right information for you.",
+    "Let me just check that for you. I want to make sure I give you an accurate answer.",
+    "One moment, please. I'm getting a little more information to help you.",
+    "Bear with me for a moment. I'm looking through what we have on that."];
   var FILLER_AFTER_MS = 1200, FILLER_ON = !(script && script.getAttribute("data-filler") === "off");
   var fillerBufs = {}, fillerLast = -1, fillerSrc = null, fillerDone = Promise.resolve(), fillersAsked = false;
   function whenQuiet() {   // until Aria is neither thinking nor speaking, so answers come first
