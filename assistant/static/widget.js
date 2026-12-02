@@ -116,6 +116,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 .l2{font:600 11px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.85;margin-top:2px}\
 .center .label{align-items:center;margin-right:0}\
 .open .label,.full .label{display:none}\
+.waiting .panel{cursor:pointer;transition:box-shadow .25s,border-color .25s}\
+.waiting .panel:hover,.waiting.hover .panel{border-color:rgba(125,211,252,.75);box-shadow:0 0 0 1px rgba(125,211,252,.35),0 0 28px 4px rgba(56,189,248,.45)}\
+.waiting .orb{animation:float 4s ease-in-out infinite,invite 1.6s ease-in-out infinite}\
+.waiting .status{color:#e0f2fe;font-weight:600}\
+@keyframes invite{50%{box-shadow:0 0 40px 14px rgba(56,189,248,.85),inset 0 0 24px rgba(125,211,252,.6)}}\
 @media (max-width:480px){.l1{font-size:14px}}\
 </style>\
 <div class="wrap">\
@@ -970,6 +975,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       });
   }
 
+  var attached = false, afterAttach = [];
+  function whenAttached(f) { if (attached) f(); else afterAttach.push(f); }
+
   var savedOverflow = "";
   function goFull() {
     if (full) return;
@@ -993,20 +1001,51 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     big.reset();
   }
 
+  // Browsers only let a page play sound after a real click, tap or key press (not a hover),
+  // so on page load the panel opens quietly with the greeting written, and Emma says it
+  // on the first tap of the orb or the panel.
+  var AUTO_OPEN = !(script && script.getAttribute("data-autoopen") === "off");
+  var greeted = false, waiting = false;
+  var TAP_HINT = "Tap here or the orb to talk with {name}.";
+  function store(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } }
+
+  function openQuiet() {
+    if (open || !AUTO_OPEN || store("wa-closed") === "1") return;
+    open = true; waiting = true;
+    note("open-quiet");
+    wrap.classList.add("open", "waiting");
+    $(".title").textContent = cfg.name || "Assistant";
+    if (!log.childNodes.length) add("a", cfg.greeting);
+    log.scrollTop = 0;   // start of the greeting, not its end, on a short phone panel
+    statusEl.textContent = TAP_HINT.replace("{name}", cfg.name || "me");
+  }
+
+  function activate() {   // the first tap after a quiet open: speak the greeting, then listen
+    if (!waiting) return;
+    waiting = false;
+    wrap.classList.remove("waiting", "hover");
+    unlockAudio();
+    open = false;
+    openPanel();
+  }
+
   function openPanel() {
-    open = true; convo++;
+    open = true; convo++; waiting = false;
+    wrap.classList.remove("waiting", "hover");
     note("open sr=" + !!SR + " tts=" + !!synth + " voice=" + (useKokoro() ? "kokoro" : (voice ? voice.name : "none")) + " cfg=" + (cfgLoaded ? "ok" : "missing"));
     wrap.classList.add("open");
     $(".title").textContent = cfg.name || "Assistant";
-    if (!log.childNodes.length) {
-      add("a", cfg.greeting);
+    if (!log.childNodes.length) add("a", cfg.greeting);
+    if (!greeted) {
+      greeted = true;
       speak(cfg.greeting, function () { if (SR) listen(); });
     } else if (SR) { listen(); }
   }
 
   function closePanel() {
-    open = false; convo++;
-    wrap.classList.remove("open");
+    open = false; convo++; waiting = false;
+    store("wa-closed", "1");   // a visitor who closed it is not shown it again on the next page
+    wrap.classList.remove("open", "waiting", "hover");
     leaveFull();
     try { if (recog) recog.abort(); } catch (e) {}
     clearBuffer();
@@ -1023,7 +1062,20 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     setState("idle", "Tap to speak, or type below.");
   });
 
-  $(".orb").addEventListener("click", function () { unlockAudio(); open ? closePanel() : openPanel(); });
+  $(".orb").addEventListener("click", function () {
+    unlockAudio();
+    if (waiting) activate(); else if (open) closePanel(); else openPanel();
+  });
+  $(".panel").addEventListener("click", function (e) {
+    if (!waiting || (e.target.closest && e.target.closest(".x"))) return;
+    if (e.target.closest && e.target.closest(".mic, form")) {   // they chose to speak or type: no greeting
+      waiting = false; greeted = true; wrap.classList.remove("waiting", "hover"); statusEl.textContent = "";
+      return;
+    }
+    activate();
+  });
+  $(".orb").addEventListener("mouseenter", function () { if (waiting) wrap.classList.add("hover"); });
+  $(".orb").addEventListener("mouseleave", function () { wrap.classList.remove("hover"); });
   $(".x").addEventListener("click", closePanel);
   $(".shut").addEventListener("click", closePanel);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
@@ -1036,7 +1088,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   });
 
   fetch(API + "/api/config").then(function (r) { return r.json(); })
-    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; }).catch(function () { note("config-error-blocked"); });
+    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; whenAttached(openQuiet); }).catch(function () { note("config-error-blocked"); });
   setGraph(null);
   fetch(API + "/api/graph").then(function (r) { return r.json(); })
     .then(function (g) { if (g && g.nodes && g.nodes.length) setGraph(g); }).catch(function () {});
@@ -1044,6 +1096,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   (document.body ? Promise.resolve() : new Promise(function (r) { document.addEventListener("DOMContentLoaded", r); }))
     .then(function () {
       document.body.appendChild(host);
+      attached = true; while (afterAttach.length) afterAttach.shift()();
       mini.resize(); big.resize();
       if (!running) { running = true; requestAnimationFrame(frame); }
     });
