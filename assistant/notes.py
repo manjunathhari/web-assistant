@@ -111,7 +111,7 @@ def file_to_text(name, data):
             n_pages = len(reader.pages)
         except Exception:
             raise ValueError("That PDF couldn't be read. Is it damaged or password protected?")
-        if n_pages(reader.pages) > MAX_PDF_PAGES:
+        if n_pages > MAX_PDF_PAGES:
             raise ValueError(f"PDF has more than {MAX_PDF_PAGES} pages. Split it into smaller files.")
         return "\n\n".join((page.extract_text() or "") for page in reader.pages).strip()
     if ext == ".docx":
