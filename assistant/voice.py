@@ -13,8 +13,8 @@ from collections import OrderedDict
 
 VOICE_URL = os.environ.get("VOICE_URL", "").rstrip("/")
 VOICE_TOKEN = os.environ.get("VOICE_TOKEN", "")
-# Kokoro v1.0 female voices offered in admin: four British, plus af_heart (American).
-VOICES = ("bf_emma", "bf_isabella", "bf_alice", "bf_lily", "af_heart")
+# Kokoro v1.0 female voices offered in admin: four British, plus af_heart and af_sky (American).
+VOICES = ("bf_emma", "bf_isabella", "bf_alice", "bf_lily", "af_heart", "af_sky")
 MIN_SPEED, MAX_SPEED = 0.7, 1.3
 MAX_TEXT = 600
 TIMEOUT = 40          # seconds; one piece on a busy CPU
