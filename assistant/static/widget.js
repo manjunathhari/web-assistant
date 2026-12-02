@@ -34,7 +34,7 @@
 
   var host = document.createElement("div");
   var POS = ((script && script.getAttribute("data-position")) || "bottom-right").toLowerCase();
-  var HOST_SMALL = "position:fixed;bottom:24px;z-index:2147483000;" + (
+  var HOST_SMALL = "position:fixed;bottom:24px;z-index:2147483000;pointer-events:none;" + (
     POS === "bottom-center" || POS === "center" ? "left:50%;transform:translateX(-50%);" :
     POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
@@ -100,6 +100,14 @@ form{display:flex;gap:6px;margin-top:6px}\
 input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:8px 10px;font-size:15px}\
 .send{border:0;border-radius:10px;background:#2563eb;color:#fff;padding:0 12px;cursor:pointer}\
 .mic{border:0;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px;align-self:flex-start}\
+.wrap>*{pointer-events:auto}\
+.label{display:flex;flex-direction:column;align-items:flex-end;margin:0 8px 8px 0;color:#fff;pointer-events:none;\
+text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoothing:antialiased}\
+.l1{font:italic 15px/1.25 Georgia,"Times New Roman",serif;letter-spacing:.01em}\
+.l2{font:600 11px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:.16em;text-transform:uppercase;opacity:.85;margin-top:2px}\
+.center .label{align-items:center;margin-right:0}\
+.open .label,.full .label{display:none}\
+@media (max-width:480px){.l1{font-size:14px}}\
 </style>\
 <div class="wrap">\
   <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
@@ -111,6 +119,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     <button class="mic" type="button">🎤 Tap to speak</button>\
     <form><input placeholder="Type your question…" aria-label="Your question"><button class="send">Ask</button></form>\
   </div>\
+  <div class="label" aria-hidden="true"><span class="l1"></span><span class="l2">AI assistant</span></div>\
   <button class="orb" aria-label="Ask our AI assistant"><canvas class="mini"></canvas></button>\
 </div>';
 
@@ -119,6 +128,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   var tip = $(".tip");
   if (!SR) wrap.classList.add("typing");
   if (POS === "bottom-center" || POS === "center") wrap.classList.add("center");
+  // The label above the orb; data-label="off" on the script tag hides it.
+  if (script && script.getAttribute("data-label") === "off") $(".label").style.display = "none";
+  $(".l1").textContent = "Ask me anything " + (wrap.classList.contains("center") ? "\u2193" : "\u2198");
   micBtn.style.display = SR ? "inline-block" : "none";
 
   /* ------------------------------------------------------------ the galaxy of the site */
