@@ -542,11 +542,15 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     return out;
   }
 
-  // While the answer is being written (usually 3 to 5 seconds), a short line so the visitor is not
+  // While the answer is being written (usually 3 to 5 seconds), two short sentences so she is not
   // left in silence. A few of them, never the same one twice running; made once per visit (and
   // kept by the server for every visitor), so they play at once. data-filler="off" turns them off.
-  var FILLERS = ["Let me look into that for you.", "One moment, I'm getting a little more information for you.",
-    "Let me just check that for you.", "Bear with me a moment.", "Just a moment while I find the details."];
+  var FILLERS = [
+    "Let me look into that for you. I'm just gathering the details from Doctor Manjunath's pages.",
+    "That's a good question. Give me a moment while I find the right information for you.",
+    "Let me just check that for you. I want to make sure I give you an accurate answer.",
+    "One moment, please. I'm getting a little more information to help you.",
+    "Bear with me for a moment. I'm looking through what we have on that."];
   var FILLER_AFTER_MS = 1200, FILLER_ON = !(script && script.getAttribute("data-filler") === "off");
   var fillerBufs = {}, fillerLast = -1, fillerSrc = null, fillerDone = Promise.resolve(), fillersAsked = false;
   function whenQuiet() {   // until Aria is neither thinking nor speaking, so answers come first
