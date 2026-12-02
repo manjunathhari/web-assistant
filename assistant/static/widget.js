@@ -9,7 +9,8 @@
    the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
    recognition (e.g. Firefox), a small text box is shown instead.
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
-   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
+   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button.
+   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones). */
 (function () {
   // How long to wait after the visitor pauses before sending what they said (ms).
   var FINISH_MS = 800;
@@ -38,12 +39,15 @@
     POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
   host.style.cssText = HOST_SMALL;
+  // Orb size in pixels: 120 by default (100 on small phones); data-size="140" on the script tag changes it.
+  var ORB = parseInt(script && script.getAttribute("data-size"), 10);
+  if (!(ORB >= 60 && ORB <= 220)) ORB = window.innerWidth < 480 ? 100 : 120;
   var root = host.attachShadow({ mode: "open" });
   root.innerHTML = '\
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{position:relative;width:88px;height:88px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
+.orb{position:relative;width:' + ORB + 'px;height:' + ORB + 'px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
 overflow:hidden;border:1px solid rgba(125,211,252,.75);\
 background:radial-gradient(circle at 50% 50%,rgba(4,12,32,.78) 0,rgba(6,24,56,.82) 58%,rgba(14,116,184,.7) 100%);\
 -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);\
@@ -434,7 +438,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
   }
 
   /* ------------------------------------------------------------ voice (browser only) */
-  // Prefer a US English female voice; neural "Natural"/"Online" voices sound far less robotic.
+  // Prefer a calm British English female voice; neural "Natural"/"Online" voices sound far less robotic.
   var FEMALE = /female|google us english|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
   var voice = null;
   function pickVoice() {
@@ -443,7 +447,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     if (!all.length) return null;
     function score(v) {
       var lang = (v.lang || "").toLowerCase().replace("_", "-"), sc = 0;
-      if (lang === "en-us") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
+      if (lang === "en-gb") sc += 100; else if (lang.indexOf("en") === 0) sc += 40; else return -1;
       if (FEMALE.test(v.name)) sc += 30;
       if (/natural|online|neural|premium|enhanced/i.test(v.name)) sc += 20;
       if (/google/i.test(v.name)) sc += 8;
@@ -496,9 +500,9 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     chunks.forEach(function (c) {
       var u = new SpeechSynthesisUtterance(c);
       talking.push(u);
-      u.lang = "en-US";
+      u.lang = "en-GB";
       try { if (voice) { u.voice = voice; u.lang = voice.lang; } } catch (e) {}
-      u.rate = 0.97; u.pitch = 1.03; u.volume = 1;
+      u.rate = 0.92; u.pitch = 0.95; u.volume = 1;   // calmer, more mature
       u.onstart = function () { note("tts-start"); };
       u.onend = function () { if (--left <= 0) { note("tts-end"); finish(); } };
       u.onerror = function (e) {
@@ -597,7 +601,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       return;
     }
     var r = recog = new SR();
-    r.lang = (voice && voice.lang) || "en-US";
+    r.lang = (voice && voice.lang) || "en-GB";
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
