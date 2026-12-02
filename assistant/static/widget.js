@@ -9,7 +9,8 @@
    the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
    recognition (e.g. Firefox), a small text box is shown instead.
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
-   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button. */
+   bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button.
+   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones). */
 (function () {
   // How long to wait after the visitor pauses before sending what they said (ms).
   var FINISH_MS = 800;
@@ -38,12 +39,15 @@
     POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
   host.style.cssText = HOST_SMALL;
+  // Orb size in pixels: 120 by default (100 on small phones); data-size="140" on the script tag changes it.
+  var ORB = parseInt(script && script.getAttribute("data-size"), 10);
+  if (!(ORB >= 60 && ORB <= 220)) ORB = window.innerWidth < 480 ? 100 : 120;
   var root = host.attachShadow({ mode: "open" });
   root.innerHTML = '\
 <style>\
 :host{all:initial}\
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}\
-.orb{position:relative;width:88px;height:88px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
+.orb{position:relative;width:' + ORB + 'px;height:' + ORB + 'px;border-radius:50%;cursor:pointer;display:block;margin-left:auto;padding:0;\
 overflow:hidden;border:1px solid rgba(125,211,252,.75);\
 background:radial-gradient(circle at 50% 50%,rgba(4,12,32,.78) 0,rgba(6,24,56,.82) 58%,rgba(14,116,184,.7) 100%);\
 -webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);\
