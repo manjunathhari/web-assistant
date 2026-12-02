@@ -165,7 +165,7 @@ def test_site_links_become_the_orb_graph(site, fresh_db):
     ids = {n["label"]: n["id"] for n in g["nodes"]}
     assert {(l["source"], l["target"]) for l in g["links"]} == {
         tuple(sorted((ids["Contact"], ids["About Dr Rao"]))), tuple(sorted((ids["About Dr Rao"], ids["Demo Clinic"])))}
-    assert all(set(n) == {"id", "label", "group"} for n in g["nodes"])   # no note text in the graph
+    assert all(set(n) == {"id", "label", "group", "site"} for n in g["nodes"])   # no note text in the graph
 
 
 def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
@@ -178,6 +178,17 @@ def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
     g = notes.public_graph()
     hub = {l["source"] for l in g["links"] if l["target"] == 8} | {l["target"] for l in g["links"] if l["source"] == 8}
     assert len(hub) == 1   # only the home page keeps its line to a page every page links to
+
+
+def test_each_website_is_named_in_the_graph_in_settings_order(fresh_db):
+    db.set_settings({"site_url": "https://www.b.test, https://a.test"})
+    notes.add_note("A", "Source: https://a.test/x/", "page", "https://a.test/x/")
+    notes.add_note("B", "Source: https://www.b.test/y/", "page", "https://www.b.test/y/")
+    notes.add_note("C", "Source: https://c.test/z/", "page", "https://c.test/z/")
+    notes.add_note("Price list", "uploaded", "upload", "prices.pdf")
+    g = notes.public_graph()
+    assert g["sites"] == ["b.test", "a.test", "c.test"]   # typed order first, then any others
+    assert {n["label"] or "file": n["site"] for n in g["nodes"]} == {"A": "a.test", "B": "b.test", "C": "c.test", "file": ""}
 
 
 def test_blog_sitemaps_are_read_last(monkeypatch):

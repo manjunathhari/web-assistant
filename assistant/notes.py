@@ -214,7 +214,7 @@ def public_graph():
     Only page titles are shown (pages are public anyway). Uploaded and owner notes are
     unlabelled dots, and no note text ever leaves the server."""
     stamp = db.one("SELECT COUNT(*) n, MAX(updated_at) t FROM notes")
-    key = (stamp["n"], stamp["t"], db.one("SELECT COUNT(*) n FROM page_links")["n"])
+    key = (stamp["n"], stamp["t"], db.one("SELECT COUNT(*) n FROM page_links")["n"], tuple(db.site_urls()))
     if _graph_cache["key"] == key:
         return _graph_cache["graph"]
     rows = db.query("SELECT id, source, source_ref, title, body FROM notes ORDER BY id LIMIT ?", (MAX_GRAPH_NODES,))
@@ -262,10 +262,20 @@ def public_graph():
             if pat.search(body):
                 edges.add((min(pid, r["id"]), max(pid, r["id"])))
 
+    # Each website gets its own colour in the orb: "site" names it, and "sites" keeps the
+    # order the owner typed them in Settings, so a site keeps its colour between updates.
+    def host(url):
+        return urllib.parse.urlsplit(url if "//" in url else "https://" + url).netloc.lower().removeprefix("www.")
+    order = list(dict.fromkeys(host(u) for u in db.site_urls()))
+    for r in rows:
+        if r["source"] == "page" and host(r["source_ref"]) not in order:
+            order.append(host(r["source_ref"]))
     graph = {
         "nodes": [{"id": r["id"], "label": r["title"][:80] if r["source"] == "page" else "",
-                   "group": "website" if r["source"] == "page" else "files"} for r in rows],
+                   "group": "website" if r["source"] == "page" else "files",
+                   "site": host(r["source_ref"]) if r["source"] == "page" else ""} for r in rows],
         "links": [{"source": a, "target": b} for a, b in sorted(edges)],
+        "sites": order,
     }
     _graph_cache.update(key=key, graph=graph)
     return graph
