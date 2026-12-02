@@ -137,7 +137,7 @@ ghcr.io/manjunathhari/web-assistant, and Traefik gets the HTTPS certificate. Set
   Keep a copy somewhere safe: it unlocks the AI keys saved in the database.
 
 The compose file also runs Aria's voice (`ghcr.io/manjunathhari/web-assistant-voice`, about
-1 GB with the Kokoro files, at most 1.5 GB of memory and 1.5 CPUs) on an internal network.
+1 GB with the Kokoro files, at most 1.5 GB of memory and 2 CPUs) on an internal network.
 
 The database, notes and keys live in the `data` volume. On first start the logs show a one-time
 setup code; open `https://ASSISTANT_HOST/admin` and use it to create the owner login.

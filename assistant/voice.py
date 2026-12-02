@@ -5,6 +5,7 @@ http://voice:8000) to use it; without it the orb uses the browser's own voice as
 """
 import json
 import os
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -21,6 +22,22 @@ CACHE_ITEMS = 64      # the greeting and other repeated pieces are made once
 
 _cache = OrderedDict()
 _cache_lock = threading.Lock()
+
+
+# Titles and short forms said in full ("Dr. Manjunath" must not pause after "Doctor"); the orb
+# does the same before it splits an answer into pieces.
+SAY = [(re.compile(r"\bDrs\.?(?=\s|$)"), "Doctors"), (re.compile(r"\bDr\.?(?=\s|$)"), "Doctor"),
+       (re.compile(r"\bProf\.(?=\s|$)"), "Professor"), (re.compile(r"\bMrs\.(?=\s|$)"), "Mrs"),
+       (re.compile(r"\bMr\.(?=\s|$)"), "Mister"), (re.compile(r"\bMs\.(?=\s|$)"), "Ms"),
+       (re.compile(r"\be\.g\.,?", re.I), "for example,"), (re.compile(r"\bi\.e\.,?", re.I), "that is,"),
+       (re.compile(r"\bvs\.(?=\s|$)", re.I), "versus"), (re.compile(r"\bapprox\.(?=\s|$)", re.I), "approximately"),
+       (re.compile(r"\bNo\.(?=\s*\d)"), "Number")]
+
+
+def sayable(text):
+    for pattern, words in SAY:
+        text = pattern.sub(words, text)
+    return text
 
 
 class VoiceError(Exception):
@@ -40,7 +57,7 @@ def valid_speed(v):
 
 def speak(text, name, speed):
     """WAV bytes for `text`, or b"" when it has nothing to say. Raises VoiceError."""
-    text = " ".join(str(text).split())[:MAX_TEXT]
+    text = sayable(" ".join(str(text).split()))[:MAX_TEXT]
     if not text:
         return b""
     if not VOICE_URL:

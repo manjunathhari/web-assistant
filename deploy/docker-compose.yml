@@ -36,7 +36,7 @@ services:
     environment:
       VOICE_DEFAULT: bf_emma
     mem_limit: 1500m
-    cpus: "1.5"      # leaves room for the other projects on this server
+    cpus: "2"        # Kokoro is the slow step; the server is mostly idle
     networks:
       - voice
 
