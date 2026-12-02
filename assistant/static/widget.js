@@ -84,28 +84,31 @@ background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8
 @media (max-width:700px){.key{display:none}}\
 .shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
 background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
-.panel{display:none;width:min(340px,calc(100vw - 48px));margin-bottom:12px;background:#0f172a;color:#e2e8f0;\
-border-radius:16px;padding:14px 14px 10px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:15px;line-height:1.45}\
-.open .panel{display:block}\
-.full .panel{position:absolute;right:16px;top:16px;bottom:16px;width:min(360px,40vw);margin:0;display:flex;flex-direction:column;\
-background:rgba(15,23,42,.82);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border:1px solid rgba(125,211,252,.2)}\
-.full .log{flex:1;max-height:none}\
-@media (max-width:700px){.full .panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;height:46%}.hint{display:none}}\
+.panel{display:none;width:clamp(320px,40vw,620px);height:clamp(280px,42vh,560px);margin-bottom:12px;flex-direction:column;\
+background:rgba(15,23,42,.5);-webkit-backdrop-filter:blur(2px) saturate(1.1);backdrop-filter:blur(2px) saturate(1.1);\
+border:1px solid rgba(125,211,252,.28);color:#f1f5f9;border-radius:18px;padding:14px 14px 10px;\
+box-shadow:0 12px 40px rgba(0,0,0,.28);font-size:15px;line-height:1.45;text-shadow:0 1px 2px rgba(2,6,23,.55)}\
+.open .panel{display:flex}\
+.full .panel{position:absolute;right:16px;top:16px;bottom:16px;width:clamp(320px,40vw,600px);height:auto;margin:0}\
+@media (max-width:700px){.panel{width:calc(100vw - 48px);height:42vh}.center .panel{width:calc(100vw - 24px)}\
+.full .panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;height:44%}.hint{display:none}}\
 .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600}\
-.x{background:none;border:0;color:#94a3b8;font-size:20px;cursor:pointer;line-height:1}\
-.log{max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:8px}\
+.x{width:32px;height:32px;flex:none;border-radius:50%;border:1px solid rgba(226,232,240,.45);background:rgba(2,6,23,.45);\
+color:#f1f5f9;font-size:20px;cursor:pointer;line-height:1;padding:0}\
+.x:hover{background:rgba(2,6,23,.75)}.x:focus-visible{outline:2px solid #fff;outline-offset:2px}\
+.log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px}\
 .m{padding:8px 11px;border-radius:12px;max-width:90%;white-space:pre-wrap;word-wrap:break-word}\
-.a{background:#1e293b;align-self:flex-start}.q{background:#2563eb;color:#fff;align-self:flex-end}\
+.a{background:rgba(30,41,59,.62);align-self:flex-start}.q{background:rgba(37,99,235,.82);color:#fff;align-self:flex-end}\
 .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}\
 .chip{border:1px solid rgba(125,211,252,.45);background:rgba(14,165,233,.12);color:#bae6fd;border-radius:999px;\
 padding:3px 9px;font-size:12px;cursor:pointer}\
-.status{font-size:12px;color:#94a3b8;min-height:18px;margin-top:8px}\
+.status{font-size:12px;color:#cbd5e1;min-height:18px;margin-top:8px}\
 .book{display:inline-block;margin-top:6px;background:#22c55e;color:#04210f;font-weight:600;padding:7px 12px;\
 border-radius:999px;text-decoration:none}\
 form{display:flex;gap:6px;margin-top:6px}\
-input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;padding:8px 10px;font-size:15px}\
+input{flex:1;border-radius:10px;border:1px solid rgba(148,163,184,.45);background:rgba(15,23,42,.55);color:#e2e8f0;padding:8px 10px;font-size:15px}\
 .send{border:0;border-radius:10px;background:#2563eb;color:#fff;padding:0 12px;cursor:pointer}\
-.mic{border:0;background:#1e293b;color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px;align-self:flex-start}\
+.mic{border:0;background:rgba(30,41,59,.62);color:#e2e8f0;border-radius:10px;padding:6px 10px;cursor:pointer;margin-top:6px;align-self:flex-start}\
 .wrap>*{pointer-events:auto}\
 .label{display:flex;flex-direction:column;align-items:flex-end;margin:0 8px 8px 0;color:#fff;pointer-events:none;\
 text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoothing:antialiased}\
@@ -119,7 +122,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
     <button class="shut" aria-label="Close">×</button><div class="key"></div><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
   <div class="panel" role="dialog" aria-label="Website assistant">\
-    <div class="top"><span class="title"></span><button class="x" aria-label="Close">×</button></div>\
+    <div class="top"><span class="title"></span><button class="x" aria-label="Close" title="Close (the orb stays)">×</button></div>\
     <div class="log" aria-live="polite"></div>\
     <div class="status"></div>\
     <button class="mic" type="button">🎤 Tap to speak</button>\
@@ -573,7 +576,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   }
 
   /* ------------------------------------------------------------ Kokoro voice (server) */
-  // When the server has Aria's Kokoro voice (cfg.voice === "kokoro"), every device hears the
+  // When the server has Emma's Kokoro voice (cfg.voice === "kokoro"), every device hears the
   // same voice. The answer goes in short pieces: each one is fetched while the one before plays,
   // and the first is kept short so she starts sooner (the same rule as the JARVIS voice helper).
   // Any failure carries on with the browser's own voice for the rest of the answer.
@@ -637,7 +640,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     "Bear with me for a moment. I'm looking through what we have on that."];
   var FILLER_AFTER_MS = 1200, FILLER_ON = !(script && script.getAttribute("data-filler") === "off");
   var fillerBufs = {}, fillerLast = -1, fillerSrc = null, fillerDone = Promise.resolve(), fillersAsked = false;
-  function whenQuiet() {   // until Aria is neither thinking nor speaking, so answers come first
+  function whenQuiet() {   // until Emma is neither thinking nor speaking, so answers come first
     return new Promise(function (res) {
       (function check() { if (state === "thinking" || state === "speaking") setTimeout(check, 1000); else res(); })();
     });

@@ -237,7 +237,7 @@ def test_owner_instructions_reach_the_model_and_aria_is_default(client, monkeypa
         return {"intent": "not_covered", "answer": "I couldn't find that. Would you like to book an appointment?", "sources": []}
     monkeypatch.setitem(brain.PROVIDERS, "anthropic", fake)
     notes.add_note("Knee", "Robotic knee surgery.", "page", "https://x.test/knee/")
-    assert client.get("/api/config").json()["name"] == "Aria"
+    assert client.get("/api/config").json()["name"] == "Emma"
     r = client.post("/api/ask", json={"question": "Do you treat migraines?"}).json()
     assert "doctor or your surgeon" in seen["system"] and "robotic surgery" in seen["system"]
     assert r["answer"].count("ppointment") == 1   # no second appointment offer tacked on
@@ -250,7 +250,7 @@ def test_aria_switch_keeps_the_owners_own_name(fresh_db):
     from assistant import db
     db.execute("INSERT INTO settings(key, value) VALUES('assistant_name', 'Dr Rao Bot')")
     db.execute("INSERT INTO settings(key, value) VALUES('greeting', 'How may I help you?')")
-    db.apply_aria_once()
+    db.apply_persona_once()
     s = db.get_settings()
     assert s["assistant_name"] == "Dr Rao Bot" and s["greeting"] == "How may I help you?"
 
@@ -259,12 +259,25 @@ def test_aria_switch_renames_a_default_install_once(fresh_db):
     from assistant import db
     db.execute("INSERT INTO settings(key, value) VALUES('assistant_name', 'Assistant')")
     db.execute("INSERT INTO settings(key, value) VALUES('greeting', 'How may I help you?')")
-    db.apply_aria_once()
+    db.apply_persona_once()
     s = db.get_settings()
-    assert s["assistant_name"] == "Aria" and s["greeting"].startswith("Hello, I'm Aria")
+    assert s["assistant_name"] == "Emma" and s["greeting"].startswith("Hi, I'm Emma")
     db.set_settings({"assistant_name": "Assistant"})
-    db.apply_aria_once()   # runs only once: the owner's later choice stays
+    db.apply_persona_once()   # runs only once: the owner's later choice stays
     assert db.get_settings()["assistant_name"] == "Assistant"
+
+
+def test_aria_install_becomes_emma_but_an_edited_greeting_stays(fresh_db):
+    from assistant import db
+    db.set_settings({"persona_version": "1", "assistant_name": "Aria",
+                     "greeting": "Hello, I'm Aria. How may I help you?"})
+    db.apply_persona_once()
+    s = db.get_settings()
+    assert s["assistant_name"] == "Emma" and "How may I address you" in s["greeting"]
+    db.set_settings({"persona_version": "1", "assistant_name": "Aria", "greeting": "Namaste! Ask me anything."})
+    db.apply_persona_once()
+    s = db.get_settings()
+    assert s["assistant_name"] == "Emma" and s["greeting"] == "Namaste! Ask me anything."
 
 
 def test_unedited_old_prompt_is_upgraded_but_an_edited_one_stays(fresh_db):
