@@ -35,20 +35,26 @@ def run_update(trigger="manual", log=print):
         sites = db.site_urls(s)
         if not sites:
             raise ValueError("Set the website address in Settings first")
-        stats = {"pages": 0, "errors": 0}
+        stats = {"pages": 0, "errors": 0, "spam": 0}
         for i, site in enumerate(sites, 1):   # each site gets its own page limit
             def show(read, total, site=site, i=i):
                 progress.update(site=site, site_no=i, sites=len(sites), read=read, total=total)
             one = webdata.crawl(site, int(s["max_pages"] or 300), log=log, progress=show)
             stats["pages"] += one["pages"]
             stats["errors"] += one["errors"]
+            stats["spam"] += one.get("spam", 0)
         progress.update(site="", read=0, total=0, step="notes")
         added, changed = notes.sync_from_pages()
+        removed = notes.remove_gone_page_notes()
         try:
             notes.export_galaxy()
         except Exception as e:   # the galaxy is a view; never fail the update for it
             log(f"Galaxy export failed: {e}")
         msg = f"Updated: {stats['pages']} pages read from {len(sites)} site{'s' if len(sites) > 1 else ''}, {added} new notes, {changed} changed"
+        if removed:
+            msg += f", {removed} removed (gone from the site or spam)"
+        if stats["spam"]:
+            msg += f", {stats['spam']} spam pages skipped"
         if stats["errors"]:
             msg += f", {stats['errors']} pages could not be read"
         db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
