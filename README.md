@@ -79,6 +79,19 @@ Pick one in Settings. Keys for several providers can be saved at once; switching
 
 "low" is the default everywhere because a voice assistant should answer quickly.
 
+### Aria's voice (Kokoro)
+
+Aria speaks with Kokoro v1.0 on the server, through the same Pipecat engine as the JARVIS voice
+helper, so every phone and PC hears the same calm British voice. `voice/` is that service (its
+own container, reachable only by the app); the app's `POST /api/speak` passes it one piece of an
+answer at a time and the orb plays each piece while fetching the next. If the voice service is
+missing or fails, the orb uses the visitor's browser voice instead. In Settings: Voice (Kokoro or
+browser), Kokoro voice (Emma, Isabella, Alice, Lily) and speed, with a Listen button to try them.
+Run the service locally with `cd voice && pip install -r requirements.txt && python -m
+aria_voice.fetch_models ./models && KOKORO_MODEL=models/kokoro-v1.0.onnx
+KOKORO_VOICES=models/voices-v1.0.bin python -m aria_voice.server`, then start the app with
+`VOICE_URL=http://127.0.0.1:8000`.
+
 ### Keeping keys safe
 
 - API keys and the service account key are **encrypted** in the database (Fernet). The admin page only ever learns that a key is saved and its last 4 characters; the key itself never goes back to any browser.
@@ -122,6 +135,9 @@ ghcr.io/manjunathhari/web-assistant, and Traefik gets the HTTPS certificate. Set
 - `ASSISTANT_HOST`: the address, e.g. `assistant.example.com` (point its DNS A record at the server)
 - `ASSISTANT_MASTER_KEY`: a Fernet key (`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`).
   Keep a copy somewhere safe: it unlocks the AI keys saved in the database.
+
+The compose file also runs Aria's voice (`ghcr.io/manjunathhari/web-assistant-voice`, about
+1 GB with the Kokoro files, at most 1.5 GB of memory and 1.5 CPUs) on an internal network.
 
 The database, notes and keys live in the `data` volume. On first start the logs show a one-time
 setup code; open `https://ASSISTANT_HOST/admin` and use it to create the owner login.

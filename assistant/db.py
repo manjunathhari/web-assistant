@@ -112,6 +112,10 @@ DEFAULT_SETTINGS = {
     "appointment_text": "Would you like to schedule an appointment to discuss this further?",
     "appointment_url": "",
     "allowed_origins": "",            # comma separated; empty = same as site_url
+    # Voice: Kokoro on the server (same voice on every device) or the browser's own voice
+    "voice_engine": "kokoro",         # kokoro | browser
+    "voice_name": "bf_emma",          # a British English female Kokoro voice
+    "voice_speed": "0.95",
     # Updates
     "schedule_mode": "manual",        # manual | daily | weekly
     "schedule_time": "02:00",         # HH:MM, server local time

@@ -1,0 +1,4 @@
+# Same Pipecat and Kokoro as the JARVIS voice helper (helper/pyproject.toml there).
+pipecat-ai[kokoro]==1.17.0
+fastapi>=0.110
+uvicorn>=0.29

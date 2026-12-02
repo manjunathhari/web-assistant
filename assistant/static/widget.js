@@ -437,7 +437,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     log.scrollTop = log.scrollHeight;
   }
 
-  /* ------------------------------------------------------------ voice (browser only) */
+  /* ------------------------------------------------------------ voice (browser) */
   // Prefer a calm British English female voice; neural "Natural"/"Online" voices sound far less robotic.
   var FEMALE = /female|google us english|libby|sonia|maisie|hazel|susan|serena|kate|stephanie|martha|fiona|moira|tessa|karen|samantha|zira|aria|jenny/i;
   var voice = null;
@@ -476,24 +476,108 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     return out;
   }
 
+  /* ------------------------------------------------------------ Kokoro voice (server) */
+  // When the server has Aria's Kokoro voice (cfg.voice === "kokoro"), every device hears the
+  // same voice. The answer goes in short pieces: each one is fetched while the one before plays,
+  // and the first is kept short so she starts sooner (the same rule as the JARVIS voice helper).
+  // Any failure carries on with the browser's own voice for the rest of the answer.
+  var AC = window.AudioContext || window.webkitAudioContext, actx = null, playing = null;
+  var kokoroBroken = false, speakGen = 0;
+  function unlockAudio() {   // inside a click or tap, so the page may play sound afterwards
+    if (!AC || MUTED) return;
+    try { if (!actx) actx = new AC(); if (actx.state !== "running") actx.resume(); } catch (e) { actx = null; }
+  }
+  function useKokoro() { return cfg.voice === "kokoro" && !!actx && !kokoroBroken; }
+  var FIRST_MAX_WORDS = 12;
+  function splitFirst(t) {   // a long first sentence is cut after a comma (or ; : dash) in its first 12 words
+    var w = t.split(" ");
+    if (w.length <= FIRST_MAX_WORDS) return [t];
+    for (var i = FIRST_MAX_WORDS - 1; i >= 2; i--) {
+      var rest = w.length - (i + 1);
+      if (/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i]) && rest >= 2 && rest <= 4 * (i + 1))
+        return [w.slice(0, i + 1).join(" "), w.slice(i + 1).join(" ")];
+    }
+    return [t];
+  }
+  function pieces(text) {
+    var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
+    var out = [], cur = "";
+    parts.forEach(function (p, i) {
+      p = p.trim(); if (!/[\p{L}\p{N}]/u.test(p)) return;   // nothing to say (a dash, an emoji)
+      if (!out.length && !cur) { splitFirst(p).forEach(function (x) { out.push(x); }); return; }
+      if ((cur + " " + p).length < 200) cur = cur ? cur + " " + p : p;
+      else { if (cur) out.push(cur); cur = p; }
+    });
+    if (cur) out.push(cur);
+    return out;
+  }
+  function fetchPiece(p) {
+    return fetch(API + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p }) })
+      .then(function (r) {
+        if (r.status === 204) return null;
+        if (!r.ok) throw new Error("http-" + r.status);
+        return r.arrayBuffer();
+      })
+      .then(function (b) {
+        if (!b) return null;
+        return new Promise(function (res, rej) { actx.decodeAudioData(b, res, rej); });   // callback form for older Safari
+      });
+  }
+  function speakKokoro(text, finish, gen, fallback) {
+    var list = pieces(text), i = 0, next = list.length ? fetchPiece(list[0]) : null;
+    if (next) next.catch(function () {});
+    function step() {
+      if (gen !== speakGen) return;
+      if (i >= list.length) { note("kokoro-end"); finish(); return; }
+      var cur = next, idx = i++;
+      next = i < list.length ? fetchPiece(list[i]) : null;
+      if (next) next.catch(function () {});
+      cur.then(function (buf) {
+        if (gen !== speakGen) return;
+        if (!buf) { step(); return; }
+        if (actx.state !== "running") actx.resume();
+        var src = actx.createBufferSource();
+        src.buffer = buf; src.connect(actx.destination);
+        playing = src;
+        src.onended = function () { if (playing === src) playing = null; step(); };
+        if (idx === 0) note("kokoro-start");
+        src.start();
+      }).catch(function (e) {
+        if (gen !== speakGen) return;
+        note("kokoro-fail:" + (e && e.message || "decode"));
+        kokoroBroken = true;   // the browser voice for the rest of this visit
+        fallback(list.slice(idx).join(" "));
+      });
+    }
+    step();
+  }
+
   // The ONE function that speaks. ?mute=1 in the page address silences this tab completely.
   var talking = [], speakWatch = null;   // keep utterances referenced: Chrome drops onend for collected ones
   function speak(text, then) {
     if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
+    stopKokoro();
+    var gen = ++speakGen;
     var done = false, finish = function () {
-      if (done) return;
+      if (done || gen !== speakGen) return;
       done = true; talking = [];
       if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
       setState("idle"); if (then) then();
     };
-    if (MUTED || !synth || !text) { finish(); return; }
+    if (MUTED || !text || (!synth && !useKokoro())) { finish(); return; }
+    setState("speaking", "Speaking…");
+    if (useKokoro()) speakKokoro(text, finish, gen, function (rest) { speakBrowser(rest, finish, gen); });
+    else speakBrowser(text, finish, gen);
+    if (BARGE_IN && SR) listen(true);   // hear "stop" / "wait" while speaking
+  }
+  function speakBrowser(text, finish, gen) {
+    if (!synth || !text) { finish(); return; }
     synth.cancel();
     if (!voice) voice = pickVoice();
     var chunks = sentences(text), left = chunks.length, started = Date.now(), quiet = 0;
-    setState("speaking", "Speaking…");
     // Safety net: some browsers never fire onend. When nothing is speaking for a moment, carry on.
     speakWatch = setInterval(function () {
-      if (done) return;
+      if (gen !== speakGen) { clearInterval(speakWatch); speakWatch = null; return; }
       if (synth.speaking || synth.pending) { quiet = 0; return; }
       if (Date.now() - started > 800 && ++quiet >= 3) { note("tts-no-onend"); finish(); }
     }, 250);
@@ -507,16 +591,19 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
       u.onend = function () { if (--left <= 0) { note("tts-end"); finish(); } };
       u.onerror = function (e) {
         if (e && (e.error === "interrupted" || e.error === "canceled")) {   // cut off on purpose
-          done = true; if (speakWatch) { clearInterval(speakWatch); speakWatch = null; } return;
+          if (speakWatch) { clearInterval(speakWatch); speakWatch = null; } return;
         }
         note("tts-error:" + (e && e.error));
         if (--left <= 0) finish();
       };
       synth.speak(u);
     });
-    if (BARGE_IN && SR) listen(true);   // hear "stop" / "wait" while speaking
   }
-  function shutUp() { if (synth) synth.cancel(); }
+  function stopKokoro() {
+    var p = playing; playing = null;
+    if (p) { try { p.onended = null; p.stop(); } catch (e) {} }
+  }
+  function shutUp() { speakGen++; stopKokoro(); if (synth) synth.cancel(); }
 
   /* Listening. Recognition finalises a phrase at every pause, and people pause mid-sentence,
      so final results are buffered and sent only after FINISH_MS of quiet. "stop" and "wait"
@@ -725,7 +812,7 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
 
   function openPanel() {
     open = true; convo++;
-    note("open sr=" + !!SR + " tts=" + !!synth + " voice=" + (voice ? voice.name : "none") + " cfg=" + (cfgLoaded ? "ok" : "missing"));
+    note("open sr=" + !!SR + " tts=" + !!synth + " voice=" + (useKokoro() ? "kokoro" : (voice ? voice.name : "none")) + " cfg=" + (cfgLoaded ? "ok" : "missing"));
     wrap.classList.add("open");
     $(".title").textContent = cfg.name || "Assistant";
     if (!log.childNodes.length) {
@@ -753,13 +840,14 @@ input{flex:1;border-radius:10px;border:1px solid #334155;background:#1e293b;colo
     setState("idle", "Tap to speak, or type below.");
   });
 
-  $(".orb").addEventListener("click", function () { open ? closePanel() : openPanel(); });
+  $(".orb").addEventListener("click", function () { unlockAudio(); open ? closePanel() : openPanel(); });
   $(".x").addEventListener("click", closePanel);
   $(".shut").addEventListener("click", closePanel);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
-  micBtn.addEventListener("click", function () { shutUp(); listen(); });
+  micBtn.addEventListener("click", function () { unlockAudio(); shutUp(); listen(); });
   form.addEventListener("submit", function (e) {
     e.preventDefault();
+    unlockAudio();
     var t = input.value.trim();
     if (t) { input.value = ""; askQuestion(t); }
   });

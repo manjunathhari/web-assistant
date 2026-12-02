@@ -153,6 +153,18 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <div><label for="greeting">Greeting</label><input id="greeting" data-s></div>
       <div><label for="appointment_url">Appointment booking link</label><input id="appointment_url" placeholder="https://example.com/contact" data-s></div>
     </div><label for="appointment_text">When the answer isn't known, say</label><input id="appointment_text" data-s>
+    <div class="row" style="margin-top:10px">
+      <div><label for="voice_engine">Voice</label><select id="voice_engine" data-s>
+        <option value="kokoro">Kokoro on the server (same voice on every device)</option>
+        <option value="browser">The visitor's browser voice</option></select></div>
+      <div><label for="voice_name">Kokoro voice</label><select id="voice_name" data-s>
+        <option value="bf_emma">Emma (British)</option><option value="bf_isabella">Isabella (British)</option>
+        <option value="bf_alice">Alice (British)</option><option value="bf_lily">Lily (British)</option></select></div>
+      <div><label for="voice_speed">Speed (0.7 to 1.3)</label><input id="voice_speed" type="number" min="0.7" max="1.3" step="0.05" data-s></div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+      <button class="btn ghost" type="button" id="voiceTest">▶ Listen</button>
+      <span class="muted" id="voiceResult">Plays the greeting in the chosen voice. If Kokoro is off or unreachable, visitors hear their browser's voice.</span></div>
     <label for="assistant_instructions" style="margin-top:10px;display:block">Instructions for the assistant (its prompt)</label>
     <textarea id="assistant_instructions" maxlength="6000" style="min-height:200px;font-family:inherit;font-size:14px" data-s></textarea></div>
     <button class="btn" data-save>Save settings</button>
@@ -247,6 +259,19 @@ $("checkConn").onclick = async () => {
     const r = await api("test-ask", {method: "POST", body: {question: "Hello"}});
     $("connResult").textContent = r.setup_error ? "✗ " + r.setup_error : "✓ Connected. The AI answered: " + r.answer;
   } catch (e) { $("connResult").textContent = "✗ " + e.message; }
+};
+$("voiceTest").onclick = async () => {
+  $("voiceResult").textContent = "Making the voice…";
+  try {
+    const r = await fetch("/admin/api/voice-test", {method: "POST",
+      headers: {"X-Admin": "1", "Content-Type": "application/json"},
+      body: JSON.stringify({voice_name: $("voice_name").value, voice_speed: $("voice_speed").value, text: $("greeting").value})});
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.detail || j.error || ("Error " + r.status)); }
+    const url = URL.createObjectURL(await r.blob());
+    const a = new Audio(url); a.onended = () => URL.revokeObjectURL(url);
+    await a.play();
+    $("voiceResult").textContent = "Playing. Save settings to use this voice on the website.";
+  } catch (e) { $("voiceResult").textContent = "✗ " + e.message; }
 };
 document.querySelectorAll("[data-save]").forEach(b => b.onclick = async () => {
   const body = {};
