@@ -9,3 +9,4 @@ __pycache__
 config.json
 .env
 tests
+voice

@@ -3,6 +3,7 @@
 # Needs in the project's environment:
 #   ASSISTANT_HOST=assistant.example.com
 #   ASSISTANT_MASTER_KEY=<a Fernet key; keep a copy, it unlocks the saved API keys>
+# Optional: ASSISTANT_IMAGE and VOICE_IMAGE pin the images (commit tags).
 services:
   app:
     # Published by the "Docker image" workflow. Pin a commit tag for repeatable deploys.
@@ -13,6 +14,7 @@ services:
       TRUST_PROXY: "1"            # Traefik sets X-Forwarded-For / -Proto
       FORWARDED_ALLOW_IPS: "*"    # only Traefik can reach this container (no published port)
       SECURE_COOKIES: "1"
+      VOICE_URL: http://voice:8000   # Aria's Kokoro voice (below); if it is down the orb uses the browser voice
     volumes:
       - data:/app/data
     labels:
@@ -24,6 +26,19 @@ services:
       - traefik.http.services.web-assistant.loadbalancer.server.port=4800
     networks:
       - edge
+      - voice
+
+  # Aria's voice: Kokoro v1.0 through Pipecat, as in JARVIS. Only the app can reach it: it is on
+  # an internal network with no published port and no Traefik route.
+  voice:
+    image: ${VOICE_IMAGE:-ghcr.io/manjunathhari/web-assistant-voice:main}
+    restart: unless-stopped
+    environment:
+      VOICE_DEFAULT: bf_emma
+    mem_limit: 1500m
+    cpus: "1.5"      # leaves room for the other projects on this server
+    networks:
+      - voice
 
 volumes:
   data:
@@ -31,3 +46,6 @@ volumes:
 networks:
   edge:
     name: web-assistant-edge
+  voice:
+    name: web-assistant-voice
+    internal: true

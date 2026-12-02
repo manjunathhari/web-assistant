@@ -7,6 +7,8 @@ Public (what visitors' browsers use):
     GET  /api/config     greeting and appointment details for the orb
     POST /api/ask        a visitor's question -> spoken answer
     GET  /api/graph      dots and links drawn inside the orb (page titles only, no note text)
+    POST /api/speak      a piece of an answer -> WAV in Aria's Kokoro voice (when the voice
+                         service is set up with VOICE_URL; otherwise the orb uses the browser's voice)
 
 Behind the admin login (/admin): settings and API keys, the pages table, notes
 (review, edit, delete, add), file uploads, update schedule and "Update now",
@@ -22,9 +24,10 @@ import urllib.parse
 from collections import defaultdict, deque
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from . import auth, brain, db, notes, updater
+from . import auth, brain, db, notes, updater, voice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -44,6 +47,8 @@ async def lifespan(_app):
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 _ask_hits = defaultdict(deque)
+_speak_hits = defaultdict(deque)
+SPEAK_PER_MINUTE = 120   # an answer is spoken in several pieces
 _ask_lock = threading.Lock()
 
 
@@ -113,7 +118,7 @@ async def security(request: Request, call_next):
 
 # Admin pages may only load and talk to this server; nothing can frame them.
 ADMIN_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-             "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+             "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
 # ---------------------------------------------------------------- public: the orb
@@ -132,7 +137,8 @@ def widget():
 def public_config():
     s = db.get_settings()
     return {"name": s["assistant_name"], "greeting": s["greeting"],
-            "appointment_text": s["appointment_text"], "appointment_url": s["appointment_url"]}
+            "appointment_text": s["appointment_text"], "appointment_url": s["appointment_url"],
+            "voice": "kokoro" if voice.enabled(s) else "browser"}
 
 
 @app.get("/api/graph")
@@ -140,16 +146,16 @@ def public_graph():
     return JSONResponse(notes.public_graph(), headers={"Cache-Control": "public, max-age=300"})
 
 
-def rate_limited(ip):
+def rate_limited(ip, hits=_ask_hits, per_minute=ASK_PER_MINUTE):
     now = time.time()
     with _ask_lock:
-        if len(_ask_hits) > 10000:   # forget idle visitors so memory can't grow without limit
-            for k in [k for k, q in _ask_hits.items() if not q or now - q[-1] > 60]:
-                del _ask_hits[k]
-        q = _ask_hits[ip]
+        if len(hits) > 10000:   # forget idle visitors so memory can't grow without limit
+            for k in [k for k, q in hits.items() if not q or now - q[-1] > 60]:
+                del hits[k]
+        q = hits[ip]
         while q and now - q[0] > 60:
             q.popleft()
-        if len(q) >= ASK_PER_MINUTE:
+        if len(q) >= per_minute:
             return True
         q.append(now)
         return False
@@ -187,6 +193,34 @@ async def voice_log(request: Request):
     clean = lambda v, n: re.sub(r"[^\w@:.=;,/() +-]", "", str(v or ""))[:n]
     print(f"voice {clean(body.get('page'), 80)} | {clean(body.get('events'), 1500)} | {clean(body.get('ua'), 160)}", flush=True)
     return {"ok": True}
+
+
+async def speak_response(text, name, speed):
+    try:
+        wav = await run_in_threadpool(voice.speak, text, name, speed)
+    except voice.VoiceError as e:
+        print(f"[assistant] voice: {e}", flush=True)
+        return JSONResponse({"error": "The voice is unavailable."}, status_code=503)
+    if not wav:
+        return Response(status_code=204)
+    return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/speak")
+async def speak(request: Request):
+    """One piece of an answer (a sentence or two) in Aria's voice. The orb asks for each piece
+    while the one before plays; if this fails it carries on with the browser's own voice."""
+    if rate_limited(client_ip(request), _speak_hits, SPEAK_PER_MINUTE):
+        return JSONResponse({"error": "Too many requests. Please wait a minute."}, status_code=429)
+    s = db.get_settings()
+    if not voice.enabled(s):
+        return JSONResponse({"error": "The server voice is off."}, status_code=404)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Send JSON like {\"text\": \"...\"}")
+    text = str((body or {}).get("text", ""))[:voice.MAX_TEXT]
+    return await speak_response(text, s["voice_name"], s["voice_speed"])
 
 
 @app.post("/api/ask")
@@ -317,6 +351,8 @@ CHOICE_FIELDS = {
     "vertex_thinking": set(brain.GEMINI_THINKING),
     "vertex_auth": {"api_key", "service_account"},
     "schedule_mode": {"manual", "daily", "weekly"},
+    "voice_engine": {"kokoro", "browser"},
+    "voice_name": set(voice.VOICES),
 }
 
 
@@ -366,6 +402,8 @@ async def save_settings(request: Request):
                 check_service_account(v)
         elif k in CHOICE_FIELDS and v not in CHOICE_FIELDS[k]:
             raise HTTPException(400, f"Unknown value for {k}.")
+        elif k == "voice_speed" and not voice.valid_speed(v):
+            raise HTTPException(400, f"Voice speed must be a number from {voice.MIN_SPEED} to {voice.MAX_SPEED}.")
         elif len(v) > (6000 if k == "assistant_instructions" else 2000):
             raise HTTPException(400, f"{k} is too long.")
         values[k] = v
@@ -511,6 +549,22 @@ async def test_ask(request: Request):
     if result["sources"]:
         result["source_titles"] = [notes.get_note(i)["title"] for i in result["sources"] if notes.get_note(i)]
     return result
+
+
+@app.post("/admin/api/voice-test")
+async def voice_test(request: Request):
+    """Hear a voice before saving it."""
+    require_admin(request)
+    b = await request.json()
+    name = str(b.get("voice_name", ""))
+    speed = str(b.get("voice_speed", ""))
+    if name not in voice.VOICES or not voice.valid_speed(speed):
+        raise HTTPException(400, "Pick a voice and a speed first.")
+    if not voice.VOICE_URL:
+        raise HTTPException(400, "The voice service isn't set up on this server (VOICE_URL).")
+    s = db.get_settings()
+    text = str(b.get("text") or s["greeting"])[:voice.MAX_TEXT]
+    return await speak_response(text, name, speed)
 
 
 @app.get("/admin/preview")
