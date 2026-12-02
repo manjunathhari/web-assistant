@@ -494,12 +494,13 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // and the first is kept short so she starts sooner (the same rule as the JARVIS voice helper).
   // Any failure carries on with the browser's own voice for the rest of the answer.
   var AC = window.AudioContext || window.webkitAudioContext, actx = null, playing = null;
-  var kokoroBroken = false, speakGen = 0;
+  // Failed answers in a row; after 3 the rest of the visit uses the browser voice. A success resets it.
+  var kokoroFails = 0, speakGen = 0;
   function unlockAudio() {   // inside a click or tap, so the page may play sound afterwards
     if (!AC || MUTED) return;
     try { if (!actx) actx = new AC(); if (actx.state !== "running") actx.resume(); } catch (e) { actx = null; }
   }
-  function useKokoro() { return cfg.voice === "kokoro" && !!actx && !kokoroBroken; }
+  function useKokoro() { return cfg.voice === "kokoro" && !!actx && kokoroFails < 3; }
   var FIRST_MAX_WORDS = 12;
   function splitFirst(t) {   // a long first sentence is cut after a comma (or ; : dash) in its first 12 words
     var w = t.split(" ");
@@ -523,7 +524,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     if (cur) out.push(cur);
     return out;
   }
-  function fetchPiece(p) {
+  function fetchPiece(p, retried) {
     return fetch(API + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p }) })
       .then(function (r) {
         if (r.status === 204) return null;
@@ -533,6 +534,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       .then(function (b) {
         if (!b) return null;
         return new Promise(function (res, rej) { actx.decodeAudioData(b, res, rej); });   // callback form for older Safari
+      })
+      .catch(function (e) {   // one more try before giving the piece to the browser voice
+        if (retried) throw e;
+        note("kokoro-retry:" + (e && e.message || "decode"));
+        return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return fetchPiece(p, true); });
       });
   }
   function speakKokoro(text, finish, gen, fallback) {
@@ -540,7 +546,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     if (next) next.catch(function () {});
     function step() {
       if (gen !== speakGen) return;
-      if (i >= list.length) { note("kokoro-end"); finish(); return; }
+      if (i >= list.length) { note("kokoro-end"); kokoroFails = 0; finish(); return; }
       var cur = next, idx = i++;
       next = i < list.length ? fetchPiece(list[i]) : null;
       if (next) next.catch(function () {});
@@ -557,7 +563,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       }).catch(function (e) {
         if (gen !== speakGen) return;
         note("kokoro-fail:" + (e && e.message || "decode"));
-        kokoroBroken = true;   // the browser voice for the rest of this visit
+        kokoroFails++;   // the browser voice finishes this answer; the next one tries Kokoro again
         fallback(list.slice(idx).join(" "));
       });
     }
