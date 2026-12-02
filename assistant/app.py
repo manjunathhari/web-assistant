@@ -130,7 +130,7 @@ def root():
 @app.get("/widget.js")
 def widget():
     return FileResponse(os.path.join(STATIC, "widget.js"), media_type="application/javascript; charset=utf-8",
-                        headers={"Cache-Control": "public, max-age=300"})
+                        headers={"Cache-Control": "no-cache"})   # browsers check for a new orb on every page load
 
 
 @app.get("/api/config")
