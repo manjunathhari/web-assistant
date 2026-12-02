@@ -81,6 +81,11 @@ OLD_ARIA_INSTRUCTIONS = [
 6. Speak warmly, simply and briefly: two to four short sentences, since visitors are listening, not reading.""",
 ]
 
+GREETING = ("Hi, I'm Emma, the assistant for this website. Asking me is the easiest way to find what "
+            "you need here. You're welcome to browse the site yourself, but I can make it quick and "
+            "interactive. How may I address you, and how can I help you today?")
+OLD_GREETINGS = ["", "How may I help you?", "Hello, I'm Aria. How may I help you?"]
+
 DEFAULT_SETTINGS = {
     "site_url": "",
     "provider": "anthropic",          # anthropic | openai | gemini | vertex
@@ -105,10 +110,10 @@ DEFAULT_SETTINGS = {
     "vertex_model": "gemini-3.8-flash",
     "vertex_thinking": "low",
     # What visitors hear
-    "assistant_name": "Aria",
-    "greeting": "Hello, I'm Aria. How may I help you?",
+    "assistant_name": "Emma",
+    "greeting": GREETING,
     "assistant_instructions": ARIA_INSTRUCTIONS,   # the owner's prompt, editable in admin
-    "persona_version": "",            # set once the Aria name/greeting switch has run
+    "persona_version": "",            # which name/greeting switch has run ("1" Aria, "2" Emma)
     "appointment_text": "Would you like to schedule an appointment to discuss this further?",
     "appointment_url": "",
     "allowed_origins": "",            # comma separated; empty = same as site_url
@@ -192,23 +197,24 @@ def get_settings():
     return {**DEFAULT_SETTINGS, **rows}
 
 
-def apply_aria_once():
-    """One-time switch of an existing install to the Aria persona, without overwriting
-    a name or greeting the owner chose themselves."""
-    if one("SELECT 1 x FROM settings WHERE key = 'persona_version'"):
+def apply_persona_once():
+    """Move an existing install to the current persona (Emma) once, without overwriting a
+    name or greeting the owner chose themselves. Version 1 was Aria, version 2 is Emma."""
+    row = one("SELECT value FROM settings WHERE key = 'persona_version'")
+    if row and row["value"] >= "2":
         return
     old = {r["key"]: r["value"] for r in query(
         "SELECT key, value FROM settings WHERE key IN ('assistant_name', 'greeting')")}
-    values = {"persona_version": "1"}
-    if old.get("assistant_name", "Assistant") in ("Assistant", ""):
+    values = {"persona_version": "2"}
+    if old.get("assistant_name", "Assistant") in ("Assistant", "Aria", ""):
         values["assistant_name"] = DEFAULT_SETTINGS["assistant_name"]
-        if old.get("greeting", "How may I help you?") in ("How may I help you?", ""):
+        if old.get("greeting", "") in OLD_GREETINGS or "Aria" in old.get("greeting", ""):
             values["greeting"] = DEFAULT_SETTINGS["greeting"]
     set_settings(values)
 
 
 def upgrade_default_prompt():
-    """Bring an unedited saved Aria prompt up to the current default."""
+    """Bring an unedited saved default prompt up to the current default."""
     row = one("SELECT value FROM settings WHERE key = 'assistant_instructions'")
     norm = lambda t: " ".join((t or "").split())
     if row and norm(row["value"]) in {norm(t) for t in OLD_ARIA_INSTRUCTIONS}:

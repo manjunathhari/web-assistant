@@ -1,4 +1,4 @@
-"""Client for Aria's voice service (voice/ in this repo: Kokoro through Pipecat, as in JARVIS).
+"""Client for Emma's voice service (voice/ in this repo: Kokoro through Pipecat, as in JARVIS).
 
 The service runs in its own container that only this app can reach. Set VOICE_URL (for example
 http://voice:8000) to use it; without it the orb uses the browser's own voice as before.

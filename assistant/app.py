@@ -7,7 +7,7 @@ Public (what visitors' browsers use):
     GET  /api/config     greeting and appointment details for the orb
     POST /api/ask        a visitor's question -> spoken answer
     GET  /api/graph      dots and links drawn inside the orb (page titles only, no note text)
-    POST /api/speak      a piece of an answer -> WAV in Aria's Kokoro voice (when the voice
+    POST /api/speak      a piece of an answer -> WAV in Emma's Kokoro voice (when the voice
                          service is set up with VOICE_URL; otherwise the orb uses the browser's voice)
 
 Behind the admin login (/admin): settings and API keys, the pages table, notes
@@ -208,7 +208,7 @@ async def speak_response(text, name, speed):
 
 @app.post("/api/speak")
 async def speak(request: Request):
-    """One piece of an answer (a sentence or two) in Aria's voice. The orb asks for each piece
+    """One piece of an answer (a sentence or two) in Emma's voice. The orb asks for each piece
     while the one before plays; if this fails it carries on with the browser's own voice."""
     if rate_limited(client_ip(request), _speak_hits, SPEAK_PER_MINUTE):
         return JSONResponse({"error": "Too many requests. Please wait a minute."}, status_code=429)
@@ -590,7 +590,7 @@ def startup():
     os.umask(0o077)   # files this server creates (database, keys, notes) are private to its user
     db.connect()
     db.encrypt_old_secrets()
-    db.apply_aria_once()
+    db.apply_persona_once()
     db.upgrade_default_prompt()
     auth.secret_key()
     code = auth.setup_code()
