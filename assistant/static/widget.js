@@ -1076,7 +1076,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   });
   $(".orb").addEventListener("mouseenter", function () { if (waiting) wrap.classList.add("hover"); });
   $(".orb").addEventListener("mouseleave", function () { wrap.classList.remove("hover"); });
-  $(".x").addEventListener("click", closePanel);
+  // Owner's choice: while the panel is waiting, the first press of X wakes Emma (that press is
+  // the tap the browser needs before she can speak); after that X closes as usual.
+  $(".x").addEventListener("click", function () { if (waiting) activate(); else closePanel(); });
   $(".shut").addEventListener("click", closePanel);
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && open) closePanel(); });
   micBtn.addEventListener("click", function () { unlockAudio(); shutUp(); listen(); });
