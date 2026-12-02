@@ -546,7 +546,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // left in silence. A few of them, never the same one twice running; made once per visit (and
   // kept by the server for every visitor), so they play at once. data-filler="off" turns them off.
   var FILLERS = [
-    "Let me look into that for you. I'm just gathering the details from Doctor Manjunath's pages.",
+    "Let me look into that for you. I'm just gathering the details now.",
     "That's a good question. Give me a moment while I find the right information for you.",
     "Let me just check that for you. I want to make sure I give you an accurate answer.",
     "One moment, please. I'm getting a little more information to help you.",
