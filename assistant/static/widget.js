@@ -508,29 +508,76 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     [/\be\.g\.,?/gi, "for example,"], [/\bi\.e\.,?/gi, "that is,"], [/\bvs\.(?=\s|$)/gi, "versus"],
     [/\bapprox\.(?=\s|$)/gi, "approximately"], [/\bNo\.(?=\s*\d)/g, "Number"]];
   function sayable(t) { t = String(t); SAY.forEach(function (r) { t = t.replace(r[0], r[1]); }); return t; }
-  var FIRST_MAX_WORDS = 8;   // a short first piece, so she starts speaking sooner
-  function splitFirst(t) {   // cut a long first sentence after a comma (or ; : dash): the last one in its
-    var w = t.split(" ");    // first 8 words, else the first one within 16 words
-    if (w.length <= FIRST_MAX_WORDS) return [t];
-    var best = -1;
-    for (var i = 2; i < Math.min(16, w.length - 2); i++) {
-      if (!/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i])) continue;
-      if (i < FIRST_MAX_WORDS || best < 0) best = i;
-      if (i >= FIRST_MAX_WORDS) break;
-    }
-    return best < 0 ? [t] : [w.slice(0, best + 1).join(" "), w.slice(best + 1).join(" ")];
+  // Piece sizes grow: a short first piece so she starts at once, then each piece a little longer
+  // than the last. The server makes speech faster than she speaks it, so while one piece plays
+  // the next (only somewhat longer) is ready in time. One short piece followed by a long one
+  // left a pause of 5 to 7 seconds after the first sentence.
+  var PIECE_WORDS = [8, 10, 14, 18, 24, 32];
+  function words(t) { return t.split(" ").filter(Boolean); }
+  function cutAt(w, max) {   // where to cut a run of words longer than max: after the last comma (or
+    for (var i = Math.min(max, w.length - 3) - 1; i >= 2; i--)   // ; : dash) within max words,
+      if (/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i])) return i + 1;   // else at max words
+    return Math.min(max, w.length);
   }
   function pieces(text) {
     var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
-    var out = [], cur = "";
-    parts.forEach(function (p, i) {
+    var out = [], cur = [];
+    function budget() { return PIECE_WORDS[Math.min(out.length, PIECE_WORDS.length - 1)]; }
+    parts.forEach(function (p) {
       p = p.trim(); if (!/[\p{L}\p{N}]/u.test(p)) return;   // nothing to say (a dash, an emoji)
-      if (!out.length && !cur) { splitFirst(p).forEach(function (x) { out.push(x); }); return; }
-      if ((cur + " " + p).length < 200) cur = cur ? cur + " " + p : p;
-      else { if (cur) out.push(cur); cur = p; }
+      var w = words(p);
+      if (cur.length && cur.length + w.length > budget()) { out.push(cur.join(" ")); cur = []; }
+      while (cur.length + w.length > budget() && w.length > 4) {   // one long sentence: cut it up
+        var n = cutAt(w, budget() - cur.length);
+        if (n <= 0) break;
+        out.push(cur.concat(w.slice(0, n)).join(" ")); cur = []; w = w.slice(n);
+      }
+      cur = cur.concat(w);
     });
-    if (cur) out.push(cur);
+    if (cur.length) out.push(cur.join(" "));
     return out;
+  }
+
+  // While the answer is being written (usually 3 to 5 seconds), a short line so the visitor is not
+  // left in silence. A few of them, never the same one twice running; made once per visit (and
+  // kept by the server for every visitor), so they play at once. data-filler="off" turns them off.
+  var FILLERS = ["Let me look into that for you.", "One moment, I'm getting a little more information for you.",
+    "Let me just check that for you.", "Bear with me a moment.", "Just a moment while I find the details."];
+  var FILLER_AFTER_MS = 1200, FILLER_ON = !(script && script.getAttribute("data-filler") === "off");
+  var fillerBufs = {}, fillerLast = -1, fillerSrc = null, fillerDone = Promise.resolve(), fillersAsked = false;
+  function whenQuiet() {   // until Aria is neither thinking nor speaking, so answers come first
+    return new Promise(function (res) {
+      (function check() { if (state === "thinking" || state === "speaking") setTimeout(check, 1000); else res(); })();
+    });
+  }
+  function prepareFillers() {   // after she first speaks, one at a time, never ahead of an answer
+    if (fillersAsked || !FILLER_ON || !useKokoro()) return;
+    fillersAsked = true;
+    FILLERS.reduce(function (prev, f) {
+      return prev.then(whenQuiet).then(function () { return fetchPiece(f, true); })
+        .then(function (b) { if (b) fillerBufs[f] = b; }).catch(function () {});
+    }, Promise.resolve());
+  }
+  function playFiller() {
+    if (!FILLER_ON || !useKokoro() || fillerSrc) return;
+    var ready = FILLERS.map(function (f, k) { return k; }).filter(function (k) { return fillerBufs[FILLERS[k]] && k !== fillerLast; });
+    if (!ready.length) return;
+    var k = ready[Math.floor(Math.random() * ready.length)];
+    fillerLast = k;
+    if (actx.state !== "running") actx.resume();
+    var src = actx.createBufferSource();
+    src.buffer = fillerBufs[FILLERS[k]]; src.connect(actx.destination);
+    fillerSrc = src;
+    fillerDone = new Promise(function (res) {
+      src.onended = function () { if (fillerSrc === src) fillerSrc = null; res(); };
+    });
+    note("filler:" + k);
+    src.start();
+  }
+  function stopFiller() {
+    var f = fillerSrc; fillerSrc = null;
+    if (f) { try { f.onended = null; f.stop(); } catch (e) {} }
+    fillerDone = Promise.resolve();
   }
   function fetchPiece(p, retried) {
     return fetch(API + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p }) })
@@ -564,7 +611,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       if (gen !== speakGen) return;
       if (i >= list.length) { note("kokoro-end"); kokoroFails = 0; finish(); return; }
       var idx = i++;
-      got[idx].then(function (buf) {
+      (idx === 0 ? Promise.all([got[0], fillerDone]).then(function (r) { return r[0]; }) : got[idx]).then(function (buf) {
         if (gen !== speakGen) return;
         if (!buf) { step(); return; }
         if (actx.state !== "running") actx.resume();
@@ -596,6 +643,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       done = true; talking = [];
       if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
       setState("idle"); if (then) then();
+      setTimeout(prepareFillers, 0);
     };
     if (MUTED || !text || (!synth && !useKokoro())) { finish(); return; }
     text = sayable(text);
@@ -637,7 +685,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     var p = playing; playing = null;
     if (p) { try { p.onended = null; p.stop(); } catch (e) {} }
   }
-  function shutUp() { speakGen++; stopKokoro(); if (synth) synth.cancel(); }
+  function shutUp() { speakGen++; stopKokoro(); stopFiller(); if (synth) synth.cancel(); }
 
   /* Listening. Recognition finalises a phrase at every pause, and people pause mid-sentence,
      so final results are buffered and sent only after FINISH_MS of quiet. "stop" and "wait"
@@ -795,11 +843,16 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     add("q", text);
     setState("thinking", "Thinking…");
     var my = convo;
+    // a filler line if the answer takes a moment (not for "hello" or "thanks")
+    var fillerTimer = words(text).length >= 4 ? setTimeout(function () {
+      if (my === convo && state === "thinking") playFiller();
+    }, FILLER_AFTER_MS) : null;
     fetch(API + "/api/ask", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question: text, history: history.slice(-4) })
     }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {
+        clearTimeout(fillerTimer);
         if (my !== convo) return;
         var j = res.j;
         var answer = res.ok ? j.answer : (j.error || j.detail || "Sorry, something went wrong.");
@@ -814,6 +867,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         speak(answer, function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
       })
       .catch(function () {
+        clearTimeout(fillerTimer);
         note("ask-error-blocked");
         if (my !== convo) return;
         var msg = "Sorry, I can't connect right now. Please try again later.";
