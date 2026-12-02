@@ -6,7 +6,10 @@
    the visitor's microphone, and speaks the answer through their speakers.
    When a question is asked the sphere opens into a full-page galaxy of the site with a
    message board on the side, and the dot of the page that holds the answer lights up and
-   the view flies to it, as in the Knowledge Galaxy. If the browser has no speech
+   the view flies to it, as in the Knowledge Galaxy. Each website read has its own colour
+   (the site with most pages ice blue, the next a deeper blue, the next warm gold, then rose and teal);
+   uploaded files are lavender. When several pages answer, the view zooms to fit them and
+   their links light up with signals running out from the answering pages. If the browser has no speech
    recognition (e.g. Firefox), a small text box is shown instead.
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
    bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button.
@@ -76,6 +79,9 @@ animation:fadein .45s ease-out}\
 .tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
 background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
 .hint{position:absolute;left:18px;bottom:14px;color:rgba(186,230,253,.55);font-size:12px}\
+.key{position:absolute;left:18px;bottom:36px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:rgba(224,242,254,.7);pointer-events:none}\
+.key span{display:flex;align-items:center;gap:7px}.key i{width:8px;height:8px;border-radius:50%;display:inline-block}\
+@media (max-width:700px){.key{display:none}}\
 .shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
 background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
 .panel{display:none;width:min(340px,calc(100vw - 48px));margin-bottom:12px;background:#0f172a;color:#e2e8f0;\
@@ -111,7 +117,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 </style>\
 <div class="wrap">\
   <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
-    <button class="shut" aria-label="Close">×</button><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
+    <button class="shut" aria-label="Close">×</button><div class="key"></div><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
   <div class="panel" role="dialog" aria-label="Website assistant">\
     <div class="top"><span class="title"></span><button class="x" aria-label="Close">×</button></div>\
     <div class="log" aria-live="polite"></div>\
@@ -135,6 +141,17 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   /* ------------------------------------------------------------ the galaxy of the site */
   var G = { nodes: [], links: [], byId: {}, adj: {} };
+  // One colour per website, from most pages to fewest (the server sends them in that order):
+  // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
+  var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
+  var FILE_COLOUR = "196,181,253";
+  function colourOf(o) {
+    if (o.group === "files") return FILE_COLOUR;
+    return SITE_COLOURS[(o.si || 0) % SITE_COLOURS.length];
+  }
+  function brighter(c) {   // the same colour, closer to white, for a dot that answered
+    return c.split(",").map(function (v) { return Math.round(+v + (255 - v) * 0.55); }).join(",");
+  }
 
   function setGraph(data) {
     var nodes = (data && data.nodes) || [], links = (data && data.links) || [];
@@ -143,8 +160,12 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       links = [];
     }
     G = { nodes: [], links: [], byId: {}, adj: {} };
+    var sites = ((data && data.sites) || []).slice();
+    nodes.forEach(function (n) { if (n.site && sites.indexOf(n.site) < 0) sites.push(n.site); });
     nodes.forEach(function (n) {
-      var o = { id: n.id, label: n.label || "", group: n.group, deg: 0, i: G.nodes.length };
+      var o = { id: n.id, label: n.label || "", group: n.group, deg: 0, i: G.nodes.length,
+                si: Math.max(0, sites.indexOf(n.site || "")) };
+      o.col = colourOf(o);
       G.nodes.push(o); G.byId[o.id] = o; G.adj[o.id] = [];
     });
     links.forEach(function (l) {
@@ -155,6 +176,20 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     });
     if (!links.length && nodes[0] && nodes[0].id < 0) placeholderLinks();
     layout();
+    showKey(sites, nodes.some(function (n) { return n.group === "files"; }));
+  }
+
+  function showKey(sites, files) {   // a small colour key in the full-page galaxy
+    var key = $(".key"), rows = sites.map(function (h, i) { return [h, SITE_COLOURS[i % SITE_COLOURS.length]]; });
+    if (files) rows.push(["Documents", FILE_COLOUR]);
+    key.textContent = "";
+    if (rows.length < 2) return;   // one site needs no key
+    rows.forEach(function (r) {
+      var row = document.createElement("span"), dot = document.createElement("i");
+      dot.style.background = "rgb(" + r[1] + ")";
+      row.appendChild(dot); row.appendChild(document.createTextNode(r[0]));
+      key.appendChild(row);
+    });
   }
 
   function placeholderLinks() {
@@ -222,7 +257,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     v.rotY = Math.random() * 6; v.rotX = 0.35; v.spin = calm ? 0.0006 : 0.0025;
     v.dist = big ? 3.4 : 2.3; v.tDist = v.dist;
     v.f = { x: 0, y: 0, z: 0 }; v.tf = { x: 0, y: 0, z: 0 };
-    v.lit = {}; v.focus = null; v.hover = null; v.held = 0; v.sparks = [];
+    v.lit = {}; v.src = []; v.focus = null; v.hover = null; v.held = 0; v.sparks = [];
     v.pts = [];
 
     v.resize = function () {
@@ -238,14 +273,27 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         v.lit[id] = 2;
         G.adj[id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
       });
-      var target = fly && G.byId[ids[0]];
-      v.focus = target ? target.id : null;
-      if (target) { v.tf = { x: target.x, y: target.y, z: target.z }; v.tDist = 1.35; }
-      else if (ids.length) { v.tf = { x: 0, y: 0, z: 0 }; v.tDist = 3.0; }
+      var src = ids.map(function (id) { return G.byId[id]; }).filter(Boolean);
+      v.focus = fly && src[0] ? src[0].id : null;
+      v.src = src.map(function (o) { return o.id; });
+      if (src.length) {
+        // zoom to fit the answering pages and the pages they link to, centred on the answering ones
+        var c = { x: 0, y: 0, z: 0 };
+        src.forEach(function (o) { c.x += o.x; c.y += o.y; c.z += o.z; });
+        c.x /= src.length; c.y /= src.length; c.z /= src.length;
+        var r = 0;
+        src.forEach(function (o) { r = Math.max(r, Math.sqrt(dist2(o, c))); });
+        var near = [];
+        src.forEach(function (o) { G.adj[o.id].forEach(function (nb) { near.push(Math.sqrt(dist2(G.byId[nb], c))); }); });
+        near.sort(function (a, b) { return a - b; });
+        if (near.length) r = Math.max(r, near[Math.floor((near.length - 1) * 0.8)]);   // most neighbours in view
+        v.tf = c;
+        v.tDist = Math.max(1.1, Math.min(3.0, 0.9 + r * 2.2));
+      }
       if (calm) { v.f = { x: v.tf.x, y: v.tf.y, z: v.tf.z }; v.dist = v.tDist; }
     };
 
-    v.reset = function () { v.lit = {}; v.focus = null; v.tf = { x: 0, y: 0, z: 0 }; v.tDist = big ? 3.4 : 2.3; };
+    v.reset = function () { v.lit = {}; v.src = []; v.focus = null; v.tf = { x: 0, y: 0, z: 0 }; v.tDist = big ? 3.4 : 2.3; };
 
     function project() {
       var cy = Math.cos(v.rotY), sy = Math.sin(v.rotY), cx = Math.cos(v.rotX), sx = Math.sin(v.rotX);
@@ -273,16 +321,32 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var unit = Math.min(v.w, v.h) / (big ? 420 : 76);
       var breathe = state === "listening" ? 0.15 * Math.sin(t / 180) : 0;
 
-      // links
-      ctx.lineWidth = big ? 1 : 0.7;
+      // links, in the colour of their website (a line between two sites stays pale blue)
+      var hotLinks = [];
       G.links.forEach(function (l) {
         var a = v.pts[l[0].i], b = v.pts[l[1].i];
         if (!a.s || !b.s) return;
         var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
+        if (hot) { hotLinks.push(l); return; }   // drawn last, on top
         var depth = Math.max(0.25, Math.min(1, 3.2 / ((a.z + b.z) / 2)));
-        var alpha = hot ? 0.75 : (anyLit ? 0.07 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
-        ctx.strokeStyle = hot ? "rgba(125,211,252," + alpha + ")" : "rgba(125,211,252," + alpha + ")";
+        var alpha = (anyLit ? 0.06 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
+        ctx.lineWidth = big ? 1 : 0.7;
+        ctx.strokeStyle = "rgba(" + (l[0].col === l[1].col ? l[0].col : "125,211,252") + "," + alpha + ")";
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      });
+      // the answering pages' links light up, in the answering page's colour
+      var glow = 0.75 + 0.2 * Math.sin(t / 260);
+      hotLinks.forEach(function (l) {
+        var a = v.pts[l[0].i], b = v.pts[l[1].i], from = v.lit[l[0].id] === 2 ? l[0] : l[1];
+        var c = brighter(from.col);
+        ctx.lineWidth = (big ? 2.4 : 1.2) * Math.max(1, unit * 0.5);
+        ctx.strokeStyle = "rgba(" + c + "," + (0.25 * glow) + ")";
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.lineWidth = big ? 1.4 : 0.9;
+        ctx.strokeStyle = "rgba(" + c + "," + glow + ")";
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        // a signal runs out from the answering page now and then
+        if (!calm && Math.random() < (big ? 0.035 : 0.015)) v.sparks.push({ l: l, p: 0, rev: from === l[1], col: c });
       });
 
       // signals travel along the links while thinking
@@ -295,8 +359,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         var a = v.pts[sp.l[sp.rev ? 1 : 0].i], b = v.pts[sp.l[sp.rev ? 0 : 1].i];
         if (!a.s || !b.s) return true;
         var x = a.x + (b.x - a.x) * sp.p, y = a.y + (b.y - a.y) * sp.p;
-        ctx.fillStyle = "rgba(224,242,254,.9)";
-        ctx.beginPath(); ctx.arc(x, y, (big ? 1.8 : 1.1) * Math.max(1, unit * 0.6), 0, 6.283); ctx.fill();
+        ctx.fillStyle = "rgba(" + (sp.col || "224,242,254") + ",.95)";
+        ctx.beginPath(); ctx.arc(x, y, (big ? 1.8 : 1.1) * Math.max(1, unit * 0.6) * (sp.col ? 1.3 : 1), 0, 6.283); ctx.fill();
         return true;
       });
 
@@ -308,15 +372,15 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         var depth = Math.max(0.3, Math.min(1, 3 / p.z));
         var tw = 0.08 * Math.sin(t / 700 + o.tw);
         var a = (anyLit && !lit ? 0.18 : 0.5) * depth + tw + breathe;
-        var col = o.group === "files" ? "196,181,253" : "186,230,253";
+        var col = o.col || "186,230,253";
         if (lit === 2) {
           var pulse = 1 + 0.25 * Math.sin(t / (state === "speaking" ? 120 : 300));
           var g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 7 * pulse);
-          g.addColorStop(0, "rgba(125,211,252,.55)"); g.addColorStop(1, "rgba(56,189,248,0)");
+          g.addColorStop(0, "rgba(" + col + ",.6)"); g.addColorStop(1, "rgba(" + col + ",0)");
           ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r * 7 * pulse, 0, 6.283); ctx.fill();
-          r *= 1.9; a = 0.95;
-          col = "224,242,254";
-        } else if (lit === 1) { r *= 1.25; a = 0.7; }
+          r *= 1.9; a = 0.97;
+          col = brighter(col);
+        } else if (lit === 1) { r *= 1.3; a = 0.8; }
         if (o.id === v.hover) { r *= 1.4; a = Math.max(a, 0.85); }
         ctx.fillStyle = "rgba(" + col + "," + Math.max(0.05, Math.min(1, a)) + ")";
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 6.283); ctx.fill();
@@ -325,6 +389,26 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
           ctx.beginPath(); ctx.arc(p.x, p.y, r * 2.4, 0, 6.283); ctx.fill();
         }
       });
+
+      if (big && v.src.length > 1) {   // several answering pages: name each one beside its dot
+        ctx.font = "12px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif";
+        ctx.textBaseline = "middle";
+        var boxes = [];
+        v.src.slice(0, 6).forEach(function (id) {
+          var o = G.byId[id], p = o && v.pts[o.i];
+          if (!p || !p.s || !o.label || id === v.hover) return;
+          var text = o.label.length > 34 ? o.label.slice(0, 33) + "\u2026" : o.label;
+          var w = ctx.measureText(text).width, box = [p.x + 10, p.y - 9, w + 10, 18];
+          if (box[0] + box[2] > v.w) box[0] = p.x - 10 - box[2];   // keep it on screen
+          // skip a name that would sit on top of another (the chips on the board list them all)
+          if (boxes.some(function (b) { return box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3]; })) return;
+          boxes.push(box);
+          ctx.fillStyle = "rgba(2,6,23,.6)";
+          ctx.fillRect(box[0], box[1], box[2], box[3]);
+          ctx.fillStyle = "rgba(" + brighter(o.col) + ",.95)";
+          ctx.fillText(text, box[0] + 5, p.y);
+        });
+      }
 
       if (big) {
         var show = v.hover != null ? v.hover : v.focus;
