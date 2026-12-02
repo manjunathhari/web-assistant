@@ -180,15 +180,16 @@ def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
     assert len(hub) == 1   # only the home page keeps its line to a page every page links to
 
 
-def test_each_website_is_named_in_the_graph_in_settings_order(fresh_db):
+def test_each_website_is_named_in_the_graph_most_pages_first(fresh_db):
     db.set_settings({"site_url": "https://www.b.test, https://a.test"})
     notes.add_note("A", "Source: https://a.test/x/", "page", "https://a.test/x/")
+    notes.add_note("A2", "Source: https://a.test/x2/", "page", "https://a.test/x2/")
     notes.add_note("B", "Source: https://www.b.test/y/", "page", "https://www.b.test/y/")
     notes.add_note("C", "Source: https://c.test/z/", "page", "https://c.test/z/")
     notes.add_note("Price list", "uploaded", "upload", "prices.pdf")
     g = notes.public_graph()
-    assert g["sites"] == ["b.test", "a.test", "c.test"]   # typed order first, then any others
-    assert {n["label"] or "file": n["site"] for n in g["nodes"]} == {"A": "a.test", "B": "b.test", "C": "c.test", "file": ""}
+    assert g["sites"] == ["a.test", "b.test", "c.test"]   # most pages first; a tie keeps the typed order
+    assert {n["label"] or "file": n["site"] for n in g["nodes"]} == {"A": "a.test", "A2": "a.test", "B": "b.test", "C": "c.test", "file": ""}
 
 
 def test_blog_sitemaps_are_read_last(monkeypatch):

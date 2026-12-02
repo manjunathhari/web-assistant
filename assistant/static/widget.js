@@ -7,7 +7,7 @@
    When a question is asked the sphere opens into a full-page galaxy of the site with a
    message board on the side, and the dot of the page that holds the answer lights up and
    the view flies to it, as in the Knowledge Galaxy. Each website read has its own colour
-   (first site ice blue, second a deeper blue, third warm gold, then rose and teal);
+   (the site with most pages ice blue, the next a deeper blue, the next warm gold, then rose and teal);
    uploaded files are lavender. When several pages answer, the view zooms to fit them and
    their links light up with signals running out from the answering pages. If the browser has no speech
    recognition (e.g. Firefox), a small text box is shown instead.
@@ -141,7 +141,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   /* ------------------------------------------------------------ the galaxy of the site */
   var G = { nodes: [], links: [], byId: {}, adj: {} };
-  // One colour per website, in the order the owner listed them in Settings:
+  // One colour per website, from most pages to fewest (the server sends them in that order):
   // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
   var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
   var FILE_COLOUR = "196,181,253";

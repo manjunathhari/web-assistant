@@ -262,14 +262,20 @@ def public_graph():
             if pat.search(body):
                 edges.add((min(pid, r["id"]), max(pid, r["id"])))
 
-    # Each website gets its own colour in the orb: "site" names it, and "sites" keeps the
-    # order the owner typed them in Settings, so a site keeps its colour between updates.
+    # Each website gets its own colour in the orb: "site" names it, and "sites" lists them
+    # from most pages to fewest (Manj: most = light blue, middle = deeper blue, fewest = gold).
+    # Ties keep the order the owner typed them in Settings.
     def host(url):
         return urllib.parse.urlsplit(url if "//" in url else "https://" + url).netloc.lower().removeprefix("www.")
     order = list(dict.fromkeys(host(u) for u in db.site_urls()))
+    counts = {}
     for r in rows:
-        if r["source"] == "page" and host(r["source_ref"]) not in order:
-            order.append(host(r["source_ref"]))
+        if r["source"] == "page":
+            h = host(r["source_ref"])
+            counts[h] = counts.get(h, 0) + 1
+            if h not in order:
+                order.append(h)
+    order.sort(key=lambda h: -counts.get(h, 0))
     graph = {
         "nodes": [{"id": r["id"], "label": r["title"][:80] if r["source"] == "page" else "",
                    "group": "website" if r["source"] == "page" else "files",
