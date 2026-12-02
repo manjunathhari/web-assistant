@@ -34,6 +34,24 @@ SKIP_EXT = re.compile(r"\.(jpe?g|png|gif|webp|svg|ico|pdf|zip|rar|mp4|mp3|wav|av
 LATE_SITEMAPS = re.compile(r"(post|blog|news|article|story|stories|tag|category|author|archive)[^/]*\.xml", re.I)
 SITEMAP_PATHS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml")
 
+# Hacked WordPress sites get gambling spam posts injected. These words in a page's address or
+# title mark it as spam; in the text, it takes several of them. Plain "bet" is left out on
+# purpose ("better"), and so is anything a clinic page would normally say.
+SPAM_WORDS = re.compile(
+    r"casino|casinò|kasino|kasyn|kazino|καζίνο|казино|gambl|gokkast|sportsbook|bookmaker|"
+    r"betting|sportwetten|wettanbieter|scommess|apuestas|apostas|ставк|букмекер|free[ -]?spins|"
+    r"jackpot|roulette|blackjack|baccarat|\bpoker\b|\bslots?\b|mostbet|1xbet|1хбет|\b1win\b|pinco|"
+    r"пинко|pin[ -]?up|\baviator\b|non[ -]aams|\bigaming\b",
+    re.I)
+SPAM_TEXT_HITS = 6
+
+
+def is_spam(url, title, text=""):
+    """True for injected gambling/betting pages (hacked sites)."""
+    if SPAM_WORDS.search(urllib.parse.unquote(url)) or SPAM_WORDS.search(title or ""):
+        return True
+    return len(SPAM_WORDS.findall(text or "")) >= SPAM_TEXT_HITS
+
 
 # ---------------------------------------------------------------- fetching
 class BlockedURL(ValueError):
@@ -262,7 +280,7 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY, progress=None)
         candidates = [base]
     queue = deque(dict.fromkeys(candidates))
     seen = set(queue)
-    stats = {"pages": 0, "errors": 0, "changed": [], "site": base}
+    stats = {"pages": 0, "errors": 0, "spam": 0, "removed": 0, "changed": [], "site": base}
 
     total = lambda: min(max_pages, stats["pages"] + len(queue))
     while queue and stats["pages"] < max_pages:
@@ -271,11 +289,18 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY, progress=None)
         url = queue.popleft()
         if SKIP_EXT.search(urllib.parse.urlsplit(url).path) or not allowed(url):
             continue
+        if is_spam(url, ""):
+            stats["spam"] += 1
+            continue
         try:
             final, ctype, data = fetch(url)
             if "html" not in ctype.lower() or not same_site(final, host):
                 continue
             title, text, links, content_links = parse_page_full(decode(data, ctype), final)
+            if is_spam(final, title, text):
+                stats["spam"] += 1
+                log(f"Skipped spam page {url}")
+                continue
             changed = save_page(url, title, text, "ok", "")
             save_links(url, [normalize(l) for l in content_links if same_site(l, host)])
             stats["pages"] += 1
@@ -293,8 +318,27 @@ def crawl(site_url, max_pages=300, log=print, delay=POLITE_DELAY, progress=None)
             log(f"Could not read {url}: {e}")
         if delay:
             time.sleep(delay)
-    log(f"Read {stats['pages']} pages ({stats['errors']} errors)")
+    # Forget pages the site no longer lists (deleted posts, cleaned-up spam). Only after a
+    # run that really read the site, so a site that is down never wipes its notes.
+    finished = not queue   # not cut short by the page limit
+    if stats["pages"] and stats["errors"] <= stats["pages"] and (not use_links or finished):
+        keep = set(candidates) if not use_links else seen
+        stats["removed"] = prune_pages(host, keep)
+    log(f"Read {stats['pages']} pages ({stats['errors']} errors, {stats['spam']} spam skipped, "
+        f"{stats['removed']} gone pages removed)")
     return stats
+
+
+def prune_pages(host, keep):
+    """Delete this site's pages that are not in keep (the URLs the site lists now) or are spam.
+    Their notes go at the next notes sync. Returns how many pages were removed."""
+    gone = [r["url"] for r in db.query("SELECT url, title FROM pages")
+            if same_site(r["url"], host) and (r["url"] not in keep or is_spam(r["url"], r["title"]))]
+    db.execute_many([(sql, (u, u) if sql.count("?") == 2 else (u,)) for u in gone for sql in (
+        "DELETE FROM pages WHERE url = ?",
+        "DELETE FROM page_links WHERE from_url = ? OR to_url = ?",
+    )])
+    return len(gone)
 
 
 def save_page(url, title, text, status, error):

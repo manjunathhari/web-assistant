@@ -210,3 +210,51 @@ def test_update_reports_progress(site, fresh_db, monkeypatch, tmp_path):
     seen = []
     webdata.crawl(base, delay=0, log=lambda *_: None, progress=lambda r, t: seen.append((r, t)))
     assert seen[0] == (0, 3) and seen[-1][0] == 2
+
+
+def test_spam_words():
+    assert webdata.is_spam("https://x.in/insta-casino-best-free-spins/", "")
+    assert webdata.is_spam("https://x.in/p/", "Пинко казино отзывы")
+    assert webdata.is_spam("https://x.in/p/", "Handicap", "betting casino jackpot roulette slots poker")
+    assert not webdata.is_spam("https://x.in/which-ones-better-for-bariatric-surgery/",
+                               "Which One's Better for Bariatric Surgery: Laparoscopy or Robotics?",
+                               "Robotic surgery gives better recovery and a better view.")
+
+
+def test_update_removes_gone_and_spam_pages(site, fresh_db):
+    base, path = site
+    webdata.crawl(base, delay=0, log=lambda *_: None)
+    notes.sync_from_pages()
+    # Spam that was read before the filter existed, and a post that has since been deleted.
+    for url, title in ((base + "/slotoro-casino-guide/", "Slotoro Casino Guide"),
+                       (base + "/whales/", "Whales: Giants of the Ocean")):
+        db.execute("INSERT INTO pages(url, title, text) VALUES(?, ?, ?)", (url, title, "x" * 100))
+    notes.sync_from_pages()
+    whales = db.one("SELECT id FROM notes WHERE source_ref = ?", (base + "/whales/",))["id"]
+    about = db.one("SELECT id FROM notes WHERE source_ref = ?", (base + "/about/",))["id"]
+    notes.edit_note(about, "About", "Owner wrote this.")
+    assert db.one("SELECT count(*) n FROM notes")["n"] == 5
+
+    # The site now also lists a live spam post: it must be skipped, not read.
+    sm = (path / "sitemap.xml").read_text().replace(
+        "</urlset>", f"<url><loc>{base}/insta-casino-free-spins/</loc></url></urlset>")
+    (path / "sitemap.xml").write_text(sm)
+    stats = webdata.crawl(base, delay=0, log=lambda *_: None)
+    assert stats["spam"] == 1 and stats["removed"] == 2
+    notes.sync_from_pages()
+    assert notes.remove_gone_page_notes() == 2
+    refs = {r["source_ref"] for r in db.query("SELECT source_ref FROM notes")}
+    assert refs == {base + "/", base + "/about/", base + "/contact/"}
+    assert notes.get_note(whales) is None and notes.get_note(about)["body"] == "Owner wrote this."
+
+
+def test_site_down_keeps_notes(site, fresh_db, monkeypatch):
+    base, _ = site
+    webdata.crawl(base, delay=0, log=lambda *_: None)
+    notes.sync_from_pages()
+    def down(url):
+        raise OSError("down")
+    monkeypatch.setattr(webdata, "fetch", down)
+    stats = webdata.crawl(base, delay=0, log=lambda *_: None)
+    assert stats["removed"] == 0
+    assert notes.remove_gone_page_notes() == 0

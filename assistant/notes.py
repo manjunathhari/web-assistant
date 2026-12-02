@@ -46,6 +46,15 @@ def sync_from_pages():
     return added, changed
 
 
+def remove_gone_page_notes():
+    """Delete website notes whose page is gone from the site (or was spam). Notes the owner
+    edited are kept. Returns how many notes were removed."""
+    gone = db.query("SELECT n.id FROM notes n WHERE n.source = 'page' AND n.edited = 0 AND NOT EXISTS "
+                    "(SELECT 1 FROM pages p WHERE p.url = n.source_ref AND p.status = 'ok')")
+    db.execute_many([("DELETE FROM notes WHERE id = ?", (r["id"],)) for r in gone])
+    return len(gone)
+
+
 # ---------------------------------------------------------------- owner edits
 def list_notes(search=""):
     sql = "SELECT id, source, source_ref, title, edited, updated_at, length(body) AS chars FROM notes"
