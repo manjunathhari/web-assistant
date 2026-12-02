@@ -104,6 +104,7 @@ def test_admin_voice_settings_and_test(client, service):
     client.post("/api/speak", json={"text": "Saved voice"})
     assert service.calls[-1]["voice"] == "bf_isabella" and service.calls[-1]["speed"] == 0.9
     assert client.post("/admin/api/settings", json={"voice_name": "af_heart"}, headers=H).status_code == 200
+    assert client.post("/admin/api/settings", json={"voice_name": "af_sky"}, headers=H).status_code == 200
 
 
 def test_titles_are_said_in_full():
