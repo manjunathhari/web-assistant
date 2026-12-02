@@ -495,22 +495,30 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // Any failure carries on with the browser's own voice for the rest of the answer.
   var AC = window.AudioContext || window.webkitAudioContext, actx = null, playing = null;
   // Failed answers in a row; after 3 the rest of the visit uses the browser voice. A success resets it.
-  var kokoroFails = 0, speakGen = 0;
+  var kokoroFails = 0, speakGen = 0, lastEnd = 0;
   function unlockAudio() {   // inside a click or tap, so the page may play sound afterwards
     if (!AC || MUTED) return;
     try { if (!actx) actx = new AC(); if (actx.state !== "running") actx.resume(); } catch (e) { actx = null; }
   }
   function useKokoro() { return cfg.voice === "kokoro" && !!actx && kokoroFails < 3; }
-  var FIRST_MAX_WORDS = 12;
-  function splitFirst(t) {   // a long first sentence is cut after a comma (or ; : dash) in its first 12 words
-    var w = t.split(" ");
+  // Titles and short forms said in full: "Dr. Manjunath" otherwise reads as the end of a sentence,
+  // which split it into its own piece and left a long pause after "Doctor".
+  var SAY = [[/\bDrs\.?(?=\s|$)/g, "Doctors"], [/\bDr\.?(?=\s|$)/g, "Doctor"], [/\bProf\.(?=\s|$)/g, "Professor"],
+    [/\bMrs\.(?=\s|$)/g, "Mrs"], [/\bMr\.(?=\s|$)/g, "Mister"], [/\bMs\.(?=\s|$)/g, "Ms"],
+    [/\be\.g\.,?/gi, "for example,"], [/\bi\.e\.,?/gi, "that is,"], [/\bvs\.(?=\s|$)/gi, "versus"],
+    [/\bapprox\.(?=\s|$)/gi, "approximately"], [/\bNo\.(?=\s*\d)/g, "Number"]];
+  function sayable(t) { t = String(t); SAY.forEach(function (r) { t = t.replace(r[0], r[1]); }); return t; }
+  var FIRST_MAX_WORDS = 8;   // a short first piece, so she starts speaking sooner
+  function splitFirst(t) {   // cut a long first sentence after a comma (or ; : dash): the last one in its
+    var w = t.split(" ");    // first 8 words, else the first one within 16 words
     if (w.length <= FIRST_MAX_WORDS) return [t];
-    for (var i = FIRST_MAX_WORDS - 1; i >= 2; i--) {
-      var rest = w.length - (i + 1);
-      if (/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i]) && rest >= 2 && rest <= 4 * (i + 1))
-        return [w.slice(0, i + 1).join(" "), w.slice(i + 1).join(" ")];
+    var best = -1;
+    for (var i = 2; i < Math.min(16, w.length - 2); i++) {
+      if (!/[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/.test(w[i])) continue;
+      if (i < FIRST_MAX_WORDS || best < 0) best = i;
+      if (i >= FIRST_MAX_WORDS) break;
     }
-    return [t];
+    return best < 0 ? [t] : [w.slice(0, best + 1).join(" "), w.slice(best + 1).join(" ")];
   }
   function pieces(text) {
     var parts = String(text).replace(/\s+/g, " ").match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [text];
@@ -542,23 +550,30 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       });
   }
   function speakKokoro(text, finish, gen, fallback) {
-    var list = pieces(text), i = 0, next = list.length ? fetchPiece(list[0]) : null;
-    if (next) next.catch(function () {});
+    // Pieces are asked for one after another, starting now: the server makes them in order and
+    // keeps working ahead while earlier ones play. (Asking for two at once let the server make a
+    // long second piece before a short first one.)
+    var list = pieces(text), got = [], prev = Promise.resolve();
+    list.forEach(function (p, k) {
+      got[k] = prev.then(function () { return gen === speakGen ? fetchPiece(p) : null; });
+      got[k].catch(function () {});
+      prev = got[k].catch(function () {});
+    });
+    var i = 0;
     function step() {
       if (gen !== speakGen) return;
       if (i >= list.length) { note("kokoro-end"); kokoroFails = 0; finish(); return; }
-      var cur = next, idx = i++;
-      next = i < list.length ? fetchPiece(list[i]) : null;
-      if (next) next.catch(function () {});
-      cur.then(function (buf) {
+      var idx = i++;
+      got[idx].then(function (buf) {
         if (gen !== speakGen) return;
         if (!buf) { step(); return; }
         if (actx.state !== "running") actx.resume();
         var src = actx.createBufferSource();
         src.buffer = buf; src.connect(actx.destination);
         playing = src;
-        src.onended = function () { if (playing === src) playing = null; step(); };
+        src.onended = function () { lastEnd = Date.now(); if (playing === src) playing = null; step(); };
         if (idx === 0) note("kokoro-start");
+        else if (idx > 0 && src.buffer && Date.now() - lastEnd > 300) note("kokoro-gap:" + (Date.now() - lastEnd));
         src.start();
       }).catch(function (e) {
         if (gen !== speakGen) return;
@@ -583,6 +598,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       setState("idle"); if (then) then();
     };
     if (MUTED || !text || (!synth && !useKokoro())) { finish(); return; }
+    text = sayable(text);
     setState("speaking", "Speaking…");
     if (useKokoro()) speakKokoro(text, finish, gen, function (rest) { speakBrowser(rest, finish, gen); });
     else speakBrowser(text, finish, gen);

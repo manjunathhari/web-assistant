@@ -103,3 +103,10 @@ def test_admin_voice_settings_and_test(client, service):
     assert r.status_code == 200 and service.calls[-1] == {"text": "Hi", "voice": "bf_lily", "speed": 1.0}
     client.post("/api/speak", json={"text": "Saved voice"})
     assert service.calls[-1]["voice"] == "bf_isabella" and service.calls[-1]["speed"] == 0.9
+
+
+def test_titles_are_said_in_full():
+    assert voice.sayable("Dr. Manjunath Haridas, e.g. hernia, vs. open. Call No. 5.") == \
+        "Doctor Manjunath Haridas, for example, hernia, versus open. Call Number 5."
+    assert voice.sayable("Ask Dr Haridas. Drs. Rao and Mr. Iyer.") == "Ask Doctor Haridas. Doctors Rao and Mister Iyer."
+    assert voice.sayable("Address: 12 Drive Rd.") == "Address: 12 Drive Rd."
