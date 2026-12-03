@@ -99,14 +99,15 @@ background:transparent;color:#e0f2fe;font-size:15px;line-height:1;cursor:pointer
 .info .t{font-size:14px;margin:3px 0 1px}.info .n,.info .chips,.info .d{display:none}}\
 .shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
 background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
-.panel{display:none;width:clamp(320px,40vw,620px);height:clamp(280px,42vh,560px);margin-bottom:12px;flex-direction:column;\
+.panel{display:none;width:clamp(320px,40vw,620px);height:clamp(318px,calc(42vh + 38px),600px);margin-bottom:12px;flex-direction:column;\
 background:rgba(15,23,42,.5);-webkit-backdrop-filter:blur(2px) saturate(1.1);backdrop-filter:blur(2px) saturate(1.1);\
 border:1px solid rgba(125,211,252,.28);color:#f1f5f9;border-radius:18px;padding:14px 14px 10px;\
 box-shadow:0 12px 40px rgba(0,0,0,.28);font-size:15px;line-height:1.45;text-shadow:0 1px 2px rgba(2,6,23,.55)}\
 .open .panel{display:flex}\
+.log{cursor:pointer}\
 .full .panel{position:absolute;right:16px;top:16px;bottom:16px;width:clamp(320px,40vw,600px);height:auto;margin:0}\
-@media (max-width:700px){.panel{width:calc(100vw - 48px);height:42vh}.center .panel{width:calc(100vw - 24px)}\
-.full .panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;height:44%}.hint{display:none}}\
+@media (max-width:700px){.panel{width:calc(100vw - 48px);height:calc(42vh + 38px)}.center .panel{width:calc(100vw - 24px)}\
+.full .panel{left:12px;right:12px;top:auto;bottom:12px;width:auto;height:calc(44% + 38px)}.hint{display:none}}\
 .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-weight:600}\
 .x{width:32px;height:32px;flex:none;border-radius:50%;border:1px solid rgba(226,232,240,.45);background:rgba(2,6,23,.45);\
 color:#f1f5f9;font-size:20px;cursor:pointer;line-height:1;padding:0}\
@@ -1504,13 +1505,21 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     unlockAudio();
     if (waiting) activate(); else if (open) closePanel(); else openPanel();
   });
+  // A tap anywhere on the message box works like the orb: it wakes Emma the first time,
+  // and later starts her listening again (or stops her talking and listens).
   $(".panel").addEventListener("click", function (e) {
-    if (!waiting || (e.target.closest && e.target.closest(".x"))) return;
-    if (e.target.closest && e.target.closest(".mic, form")) {   // they chose to speak or type: no greeting
-      waiting = false; greeted = true; wrap.classList.remove("waiting", "hover"); statusEl.textContent = "";
+    var on = function (sel) { return e.target.closest && e.target.closest(sel); };
+    if (on(".x")) return;
+    if (waiting) {
+      if (on(".mic, form")) {   // they chose to speak or type: no greeting
+        waiting = false; greeted = true; wrap.classList.remove("waiting", "hover"); statusEl.textContent = "";
+        return;
+      }
+      activate();
       return;
     }
-    activate();
+    if (!open || on(".mic, form, a, button, .chip") || state === "thinking" || state === "listening") return;
+    unlockAudio(); shutUp(); listen();
   });
   $(".orb").addEventListener("mouseenter", function () { if (waiting) wrap.classList.add("hover"); });
   $(".orb").addEventListener("mouseleave", function () { wrap.classList.remove("hover"); });
