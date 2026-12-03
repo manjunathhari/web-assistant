@@ -306,3 +306,14 @@ def test_voice_log_records_event_names(client, capsys):
     assert r.json() == {"ok": True}
     out = capsys.readouterr().out
     assert "voice example.com | open sr=true sr-start@1.0 script" in out
+
+
+def test_stock_opener_is_dropped_but_a_name_is_kept():
+    from assistant import brain
+    assert brain.trim_opener("Of course, robotic surgery means smaller cuts.") == "Robotic surgery means smaller cuts."
+    assert brain.trim_opener("Of course! the clinic opens at nine.") == "The clinic opens at nine."
+    assert brain.trim_opener("Of course, Madhu. Colon surgery aims to remove the tumour.") == \
+        "Of course, Madhu. Colon surgery aims to remove the tumour."
+    assert brain.trim_opener("Of course.") == "Of course."
+    assert brain.trim_opener("Yes, it is.") == "Yes, it is."
+    assert "Of course" in brain.RULES
