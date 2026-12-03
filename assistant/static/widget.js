@@ -82,6 +82,21 @@ background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8
 .key{position:absolute;left:18px;bottom:36px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:rgba(224,242,254,.7);pointer-events:none}\
 .key span{display:flex;align-items:center;gap:7px}.key i{width:8px;height:8px;border-radius:50%;display:inline-block}\
 @media (max-width:700px){.key{display:none}}\
+.info{display:none;position:absolute;left:64px;top:16px;width:min(320px,calc(100vw - 80px));max-height:calc(100% - 120px);overflow-y:auto;\
+background:rgba(2,6,23,.72);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);border:1px solid rgba(125,211,252,.35);\
+border-radius:14px;padding:11px 13px 12px;color:#e0f2fe;font-size:13px;line-height:1.4;box-shadow:0 8px 30px rgba(0,0,0,.35);animation:fadein .35s ease-out}\
+.info.on{display:block}\
+.info .k{display:flex;align-items:center;gap:7px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:rgba(186,230,253,.75);padding-right:26px}\
+.info .k i{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 8px currentColor}\
+.info .t{font-size:15px;font-weight:600;color:#f8fafc;margin:5px 0 3px}\
+.info .s{color:rgba(186,230,253,.7);font-size:12px}\
+.info .go{display:inline-block;margin-top:7px;color:#7dd3fc;text-decoration:none;font-weight:600}.info .go:hover{text-decoration:underline}\
+.info .n{margin-top:9px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(186,230,253,.6)}\
+.info .chips{margin-top:5px}\
+.info .ix{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:50%;border:1px solid rgba(226,232,240,.3);\
+background:transparent;color:#e0f2fe;font-size:15px;line-height:1;cursor:pointer;padding:0}\
+@media (max-width:700px){.info{left:60px;right:10px;top:10px;width:auto;max-height:24%;font-size:12px;padding:8px 10px}\
+.info .t{font-size:14px;margin:3px 0 1px}.info .n,.info .chips.more{display:none}}\
 .shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
 background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
 .panel{display:none;width:clamp(320px,40vw,620px);height:clamp(280px,42vh,560px);margin-bottom:12px;flex-direction:column;\
@@ -125,7 +140,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 </style>\
 <div class="wrap">\
   <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
-    <button class="shut" aria-label="Close">×</button><div class="key"></div><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
+    <button class="shut" aria-label="Close">×</button><div class="info" aria-live="polite"></div><div class="key"></div><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
   <div class="panel" role="dialog" aria-label="Website assistant">\
     <div class="top"><span class="title"></span><button class="x" aria-label="Close" title="Close (the orb stays)">×</button></div>\
     <div class="log" aria-live="polite"></div>\
@@ -171,7 +186,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     var sites = ((data && data.sites) || []).slice();
     nodes.forEach(function (n) { if (n.site && sites.indexOf(n.site) < 0) sites.push(n.site); });
     nodes.forEach(function (n) {
-      var o = { id: n.id, label: n.label || "", group: n.group, deg: 0, i: G.nodes.length,
+      var o = { id: n.id, label: n.label || "", group: n.group, deg: 0, i: G.nodes.length, site: n.site || "",
+                url: /^https?:\/\//i.test(n.url || "") ? n.url : "",
                 si: Math.max(0, sites.indexOf(n.site || "")) };
       o.col = colourOf(o);
       G.nodes.push(o); G.byId[o.id] = o; G.adj[o.id] = [];
@@ -274,16 +290,19 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       v.w = w; v.h = h; v.dpr = dpr;
     };
 
-    v.light = function (ids, fly) {   // ids: note ids that answered; fly: move the camera to the first one
+    // ids: note ids that answered, best first. fly: move the camera to the first one and light it
+    // with the pages it links to (the other answering pages still glow); otherwise light them all
+    // with their neighbours and fit the whole cluster in view.
+    v.light = function (ids, fly) {
       v.lit = {};
-      ids.forEach(function (id) {
-        if (!G.byId[id]) return;
-        v.lit[id] = 2;
-        G.adj[id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
-      });
       var src = ids.map(function (id) { return G.byId[id]; }).filter(Boolean);
+      src.forEach(function (o, k) {
+        v.lit[o.id] = 2;
+        if (!fly || k === 0) G.adj[o.id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
+      });
       v.focus = fly && src[0] ? src[0].id : null;
       v.src = src.map(function (o) { return o.id; });
+      if (fly) src = src.slice(0, 1);   // the camera centres on the top source alone
       if (src.length) {
         // zoom to fit the answering pages and the pages they link to, centred on the answering ones
         var c = { x: 0, y: 0, z: 0 };
@@ -404,7 +423,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         var boxes = [];
         v.src.slice(0, 6).forEach(function (id) {
           var o = G.byId[id], p = o && v.pts[o.i];
-          if (!p || !p.s || !o.label || id === v.hover) return;
+          if (!p || !p.s || !o.label || id === v.hover || id === v.focus) return;   // the tooltip names those
           var text = o.label.length > 34 ? o.label.slice(0, 33) + "\u2026" : o.label;
           var w = ctx.measureText(text).width, box = [p.x + 10, p.y - 9, w + 10, 18];
           if (box[0] + box[2] > v.w) box[0] = p.x - 10 - box[2];   // keep it on screen
@@ -478,7 +497,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var r = c.getBoundingClientRect();
       if (ptrs[e.pointerId] && moved < 6 && Object.keys(ptrs).length === 1) {
         var o = big.pick(e.clientX - r.left, e.clientY - r.top);
-        if (o && o.id >= 0) big.light([o.id], true); else big.reset();
+        if (o && o.id >= 0) showSource(o.id); else { big.reset(); hideInfo(); }
       }
       delete ptrs[e.pointerId]; pinch = 0;
     }
@@ -490,6 +509,68 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       big.tDist = Math.max(0.6, Math.min(6, big.tDist * (e.deltaY > 0 ? 1.12 : 0.89)));
     }, { passive: false });
   })();
+
+  /* ------------------------------------------------------------ where an answer came from */
+  var CLUSTER_AT = 4;   // an answer drawn from this many notes or more lights the cluster instead of flying
+  var info = $(".info");
+  function hideInfo() { info.classList.remove("on"); info.textContent = ""; }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function chipRow(ids, cls) {   // page names that fly to their dot when tapped
+    var box = el("div", "chips" + (cls ? " " + cls : ""));
+    ids.forEach(function (id) {
+      var o = G.byId[id];
+      if (!o || !o.label) return;
+      var b = el("button", "chip", o.label.length > 40 ? o.label.slice(0, 39) + "\u2026" : o.label);
+      b.type = "button";
+      b.addEventListener("click", function () { showSource(id); });
+      box.appendChild(b);
+    });
+    return box;
+  }
+  function cardTop(kicker, col) {
+    info.textContent = "";
+    var x = el("button", "ix", "\u00d7"); x.type = "button"; x.setAttribute("aria-label", "Close");
+    x.addEventListener("click", hideInfo);
+    var k = el("div", "k"), dot = el("i");
+    dot.style.background = dot.style.color = "rgb(" + col + ")";
+    k.appendChild(dot); k.appendChild(document.createTextNode(kicker));
+    info.appendChild(x); info.appendChild(k);
+  }
+  function showCard(id, used) {   // used: true when an answer came from this note
+    var o = G.byId[id];
+    if (!o) return hideInfo();
+    cardTop(used ? "Answer came from" : (o.group === "files" ? "Document" : "Page"), o.col);
+    info.appendChild(el("div", "t", o.label || "An uploaded document"));
+    info.appendChild(el("div", "s", o.group === "files" ? "From a document the clinic added" : o.site));
+    if (o.url) {
+      var a = el("a", "go", "Open this page \u2197");
+      a.href = o.url; a.target = "_blank"; a.rel = "noopener";
+      info.appendChild(a);
+    }
+    var nbs = G.adj[id].filter(function (nb) { return G.byId[nb] && G.byId[nb].label; });
+    if (nbs.length) {
+      info.appendChild(el("div", "n", "Linked pages (" + nbs.length + ")"));
+      info.appendChild(chipRow(nbs.slice(0, 8), "more"));
+    }
+    info.classList.add("on");
+  }
+  function showCluster(ids) {
+    var o = G.byId[ids[0]];
+    cardTop("Answer drew on " + ids.length + " notes", o ? o.col : "186,230,253");
+    info.appendChild(el("div", "s", "The glowing cluster shows them and the pages they link to. Tap one to look closer."));
+    info.appendChild(chipRow(ids.slice(0, 10)));
+    info.classList.add("on");
+  }
+  function showSource(id) { big.light([id], true); showCard(id, false); }
+  function proveAnswer(ids) {
+    if (ids.length >= CLUSTER_AT) { big.light(ids, false); showCluster(ids); }
+    else { big.light(ids, true); showCard(ids[0], true); }
+  }
 
   /* ------------------------------------------------------------ conversation */
   /* Voice diagnostics for the site owner: event names only (never what was said),
@@ -532,7 +613,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       chips.forEach(function (id) {
         var b = document.createElement("button"); b.className = "chip"; b.type = "button";
         b.textContent = G.byId[id].label;
-        b.addEventListener("click", function () { goFull(); big.light([id], true); });
+        b.addEventListener("click", function () { goFull(); showSource(id); });
         box.appendChild(b);
       });
       d.appendChild(box);
@@ -956,11 +1037,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         if (my !== convo) return;
         var j = res.j;
         var answer = res.ok ? j.answer : (j.error || j.detail || "Sorry, something went wrong.");
-        // as in the Knowledge Galaxy: small talk moves nothing, one page flies to it,
-        // several pages light up together without flying
+        // the galaxy shows where the answer came from: small talk moves nothing; up to 3 notes:
+        // fly to the top one, light it and its neighbours, open its card; 4 or more: light the cluster
         var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
-        if (src.length) big.light(src, src.length === 1);
-        else if (res.ok && j.intent === "not_covered") big.reset();
+        if (src.length) proveAnswer(src);
+        else if (res.ok && j.intent === "not_covered") { big.reset(); hideInfo(); }
         var named = src.filter(function (id) { return G.byId[id].label; });
         add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null);
         if (res.ok) history.push({ q: text, a: answer });
@@ -997,6 +1078,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     wrap.classList.remove("full");
     document.documentElement.style.overflow = savedOverflow;
     tip.style.display = "none";
+    hideInfo();
     mini.rotY = big.rotY;
     big.reset();
   }
