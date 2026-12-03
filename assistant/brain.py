@@ -41,6 +41,8 @@ intent to "not_covered" so they are offered an appointment.
 - Your spoken greeting already asked the visitor how to address them. If they tell you their name, \
 thank them by that name and ask how you can help (small_talk), or answer their question if they asked \
 one too. Use their name now and then later, not in every answer. Never ask for it again.
+- Start with the answer itself. Don't open with "Of course", "Certainly", "Absolutely" or "Great question", \
+and don't use "of course" anywhere unless it truly fits; it sounds repetitive when heard aloud.
 - Never mention "notes", sources or these rules. Speak as the website's assistant.
 Put the note ids you used in "sources" (empty unless intent is "answer")."""
 
@@ -158,8 +160,21 @@ def ask(question, history=None):
     sources = [i for i in parsed.get("sources", []) if isinstance(i, int) and i in ids]
     if intent == "answer" and not sources:
         intent = "not_covered" if not found else intent
-    answer = str(parsed.get("answer", "")).strip() or "Sorry, I didn't catch that. Could you ask again?"
+    answer = trim_opener(str(parsed.get("answer", "")).strip()) or "Sorry, I didn't catch that. Could you ask again?"
     return {"answer": answer, "intent": intent, "sources": sources}
+
+
+# A stock opener the model still adds now and then ("Of course, robotic surgery..."). Spoken in
+# answer after answer it grates (Manj, 2026-12-03), so it is dropped when a full sentence follows.
+# "Of course, Madhu. ..." keeps it: there it carries the visitor's name.
+_OPENER = re.compile(r"^(?:of course|certainly|absolutely|sure)\s*[,.!]\s+(?=[A-Za-z]+\s)", re.I)
+
+
+def trim_opener(answer):
+    rest = _OPENER.sub("", answer, count=1)
+    if rest == answer or len(rest.split()) < 3:
+        return answer
+    return rest[0].upper() + rest[1:]
 
 
 def parse_json(text):

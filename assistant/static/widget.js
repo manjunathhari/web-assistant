@@ -96,7 +96,7 @@ border-radius:14px;padding:11px 13px 12px;color:#e0f2fe;font-size:13px;line-heig
 .info .ix{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:50%;border:1px solid rgba(226,232,240,.3);\
 background:transparent;color:#e0f2fe;font-size:15px;line-height:1;cursor:pointer;padding:0}\
 @media (max-width:700px){.info{left:60px;right:10px;top:10px;width:auto;max-height:24%;font-size:12px;padding:8px 10px}\
-.info .t{font-size:14px;margin:3px 0 1px}.info .n,.info .chips.more{display:none}}\
+.info .t{font-size:14px;margin:3px 0 1px}.info .n,.info .chips,.info .d{display:none}}\
 .shut{position:absolute;left:14px;top:14px;width:38px;height:38px;border-radius:50%;border:1px solid rgba(125,211,252,.4);\
 background:rgba(2,6,23,.6);color:#e0f2fe;font-size:20px;cursor:pointer;line-height:1}\
 .panel{display:none;width:clamp(320px,40vw,620px);height:clamp(280px,42vh,560px);margin-bottom:12px;flex-direction:column;\
@@ -590,9 +590,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         var near = [];
         src.forEach(function (o) { G.adj[o.id].forEach(function (nb) { near.push(Math.sqrt(dist2(G.byId[nb], c))); }); });
         near.sort(function (a, b) { return a - b; });
-        if (near.length) r = Math.max(r, near[Math.floor((near.length - 1) * 0.8)]);   // most neighbours in view
+        // closer in than before (Manj: the dots should show up clearly): one source keeps about
+        // half its neighbours in tight view, a cluster keeps its sources and most neighbours
+        if (near.length) r = Math.max(r, near[Math.floor((near.length - 1) * (fly ? 0.5 : 0.6))]);
         v.tf = c;
-        v.tDist = Math.max(1.1, Math.min(3.0, 0.9 + r * 2.2));
+        v.tDist = fly ? Math.max(0.75, Math.min(2.2, 0.55 + r * 1.7)) : Math.max(0.95, Math.min(2.5, 0.7 + r * 1.8));
       }
       if (calm) { v.f = { x: v.tf.x, y: v.tf.y, z: v.tf.z }; v.dist = v.tDist; }
     };
@@ -603,7 +605,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var cy = Math.cos(v.rotY), sy = Math.sin(v.rotY), cx = Math.cos(v.rotX), sx = Math.sin(v.rotX);
       var F = Math.min(v.w, v.h) * (big ? 0.95 : 0.9), ox = v.w / 2, oy = v.h / 2;
       if (big && full && v.w > 700) ox = (v.w - Math.min(390, v.w * 0.42)) / 2;   // keep clear of the side board
-      if (big && full && v.w <= 700) oy = v.h * 0.27;
+      if (big && full && v.w <= 700) oy = v.h * 0.31;   // below the source card, above the board
       v.F = F; v.ox = ox; v.oy = oy; v.rc = [cy, sy, cx, sx];
       v.pts = G.nodes.map(function (o) {
         var x = o.x - v.f.x, y = o.y - v.f.y, z = o.z - v.f.z;
@@ -845,7 +847,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   function showCluster(ids) {
     var o = G.byId[ids[0]];
     cardTop("Answer drew on " + ids.length + " notes", o ? o.col : "186,230,253");
-    info.appendChild(el("div", "s", "The glowing cluster shows them and the pages they link to. Tap one to look closer."));
+    info.appendChild(el("div", "s d", "The glowing cluster shows them and the pages they link to. Tap one to look closer."));
     info.appendChild(chipRow(ids.slice(0, 10)));
     info.classList.add("on");
   }
@@ -1043,18 +1045,39 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     if (f) { try { f.onended = null; f.stop(); } catch (e) {} }
     fillerDone = Promise.resolve();
   }
-  function fetchPiece(p, retried) {
+  // Each piece is cut to at most this much silence at its start and end (seconds). Kokoro leaves
+  // some quiet at both ends of every piece, and two pieces in a row added up to a long pause.
+  var LEAD_GAP = 0.03, TAIL_GAP = 0.18;
+  function trimSilence(buf) {
+    try {
+      var d = buf.getChannelData(0), n = d.length, rate = buf.sampleRate, th = 0.01, a = 0, b = n - 1;
+      while (a < n && Math.abs(d[a]) < th) a++;
+      while (b > a && Math.abs(d[b]) < th) b--;
+      if (a >= b) return buf;
+      a = Math.max(0, a - Math.floor(LEAD_GAP * rate)); b = Math.min(n - 1, b + Math.floor(TAIL_GAP * rate));
+      if (a === 0 && b === n - 1) return buf;
+      var out = actx.createBuffer(buf.numberOfChannels, b - a + 1, rate);
+      for (var c = 0; c < buf.numberOfChannels; c++) out.getChannelData(c).set(buf.getChannelData(c).subarray(a, b + 1));
+      return out;
+    } catch (e) { return buf; }
+  }
+  // onReady (optional) runs once the server has made this piece and it starts to download, so
+  // the next piece can be asked for while this one downloads and decodes.
+  function fetchPiece(p, retried, onReady) {
     return fetch(API + "/api/speak", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: p }) })
       .then(function (r) {
+        if (onReady) { onReady(); onReady = null; }
         if (r.status === 204) return null;
         if (!r.ok) throw new Error("http-" + r.status);
         return r.arrayBuffer();
       })
       .then(function (b) {
         if (!b) return null;
-        return new Promise(function (res, rej) { actx.decodeAudioData(b, res, rej); });   // callback form for older Safari
+        return new Promise(function (res, rej) { actx.decodeAudioData(b, res, rej); })   // callback form for older Safari
+          .then(trimSilence);
       })
       .catch(function (e) {   // one more try before giving the piece to the browser voice
+        if (onReady) { onReady(); onReady = null; }
         if (retried) throw e;
         note("kokoro-retry:" + (e && e.message || "decode"));
         return new Promise(function (r) { setTimeout(r, 400); }).then(function () { return fetchPiece(p, true); });
@@ -1064,11 +1087,15 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     // Pieces are asked for one after another, starting now: the server makes them in order and
     // keeps working ahead while earlier ones play. (Asking for two at once let the server make a
     // long second piece before a short first one.)
+    // The next piece is asked for as soon as the server has finished this one (not after it has
+    // also downloaded and decoded here), so the server is never left idle between pieces.
     var list = pieces(text), got = [], prev = Promise.resolve();
     list.forEach(function (p, k) {
-      got[k] = prev.then(function () { return gen === speakGen ? fetchPiece(p) : null; });
+      var ready;
+      var started = new Promise(function (res) { ready = res; });
+      got[k] = prev.then(function () { return gen === speakGen ? fetchPiece(p, false, ready) : (ready(), null); });
       got[k].catch(function () {});
-      prev = got[k].catch(function () {});
+      prev = started;
     });
     var i = 0;
     function step() {
