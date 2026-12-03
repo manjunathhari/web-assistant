@@ -271,9 +271,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   function makeSpace(small) {
     var R = rng(7), sp = { stars: [], nebulae: [], planets: [], rocks: [] }, i;
-    var nStars = small ? 900 : 1800;
+    var nStars = small ? 2400 : 4800;
     for (i = 0; i < nStars; i++) {   // far stars, mostly faint, a few warm or blue
-      var d = unitVec(R), r = 260 + R() * 160, m = Math.pow(R(), 5), pick = R();
+      var d = unitVec(R), r = 260 + R() * 160, m = Math.pow(R(), 4.5), pick = R();
       sp.stars.push({ x: d.x * r, y: d.y * r, z: d.z * r, m: m, tw: R() * 6.283,
         col: pick < 0.12 ? "255,214,170" : pick < 0.3 ? "190,215,255" : "235,240,255" });
     }
@@ -514,9 +514,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       space.stars.forEach(function (s) {
         var p = cam(s.x, s.y, s.z);
         if (p.z < 1) return;
-        var q = scr(p), a = (0.18 + s.m * 0.75) * dim * (calm ? 1 : 0.85 + 0.15 * Math.sin(t / 1400 + s.tw));
+        var q = scr(p), a = (0.22 + s.m * 0.75) * (0.4 + 0.6 * dim) * (calm ? 1 : 0.85 + 0.15 * Math.sin(t / 1400 + s.tw));
         if (q.x < -4 || q.y < -4 || q.x > v.w + 4 || q.y > v.h + 4) return;
-        var z = 0.6 + s.m * 1.6;
+        var z = 0.9 + s.m * 1.6;
         ctx.fillStyle = "rgba(" + s.col + "," + a + ")";
         ctx.fillRect(q.x - z / 2, q.y - z / 2, z, z);
         if (s.m > 0.55) {   // the brightest few get faint spikes, as in a telescope picture
