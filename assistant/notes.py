@@ -279,7 +279,10 @@ def public_graph():
     graph = {
         "nodes": [{"id": r["id"], "label": r["title"][:80] if r["source"] == "page" else "",
                    "group": "website" if r["source"] == "page" else "files",
-                   "site": host(r["source_ref"]) if r["source"] == "page" else ""} for r in rows],
+                   "site": host(r["source_ref"]) if r["source"] == "page" else "",
+                   # the page's own public address, so the galaxy can show where an answer came from
+                   "url": r["source_ref"] if r["source"] == "page" and re.match(r"https?://", r["source_ref"] or "") else ""}
+                  for r in rows],
         "links": [{"source": a, "target": b} for a, b in sorted(edges)],
         "sites": order,
     }

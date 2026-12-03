@@ -191,7 +191,8 @@ def test_site_links_become_the_orb_graph(site, fresh_db):
     ids = {n["label"]: n["id"] for n in g["nodes"]}
     assert {(l["source"], l["target"]) for l in g["links"]} == {
         tuple(sorted((ids["Contact"], ids["About Dr Rao"]))), tuple(sorted((ids["About Dr Rao"], ids["Demo Clinic"])))}
-    assert all(set(n) == {"id", "label", "group", "site"} for n in g["nodes"])   # no note text in the graph
+    assert all(set(n) == {"id", "label", "group", "site", "url"} for n in g["nodes"])   # no note text in the graph
+    assert {n["label"]: n["url"] for n in g["nodes"]}["Contact"] == base + "/contact/"
 
 
 def test_menu_hubs_do_not_tangle_the_graph(fresh_db):
@@ -216,6 +217,7 @@ def test_each_website_is_named_in_the_graph_most_pages_first(fresh_db):
     g = notes.public_graph()
     assert g["sites"] == ["a.test", "b.test", "c.test"]   # most pages first; a tie keeps the typed order
     assert {n["label"] or "file": n["site"] for n in g["nodes"]} == {"A": "a.test", "A2": "a.test", "B": "b.test", "C": "c.test", "file": ""}
+    assert {n["label"] or "file": n["url"] for n in g["nodes"]}["file"] == ""   # an uploaded file has no address
 
 
 def test_blog_sitemaps_are_read_last(monkeypatch):
