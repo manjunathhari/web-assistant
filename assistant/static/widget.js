@@ -875,8 +875,36 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     try { fetch(API + "/api/voice-log", { method: "POST", headers: { "Content-Type": "application/json" }, body: body, keepalive: true }).catch(function () {}); } catch (e) {}
   }
 
+  /* Keep the phone screen on while a conversation is going. Without this, Android turns the
+     screen off mid-talk, the page is hidden, and the microphone stops. The browser drops the
+     lock by itself whenever the page is hidden, so it is asked for again on return. Where the
+     browser has no wake lock (or the orb sits in an iframe that is not allowed one), listening
+     still picks up again by itself when the visitor unlocks the phone. */
+  var WAKE_IDLE_MS = 60000;   // after she goes quiet, let the screen sleep after a minute
+  var wakeLock = null, wakeAsking = false, wakeWant = false, wakeTimer = null, lastTalk = 0, resumeOnShow = false;
+  function wakeOn() {
+    lastTalk = Date.now(); wakeWant = true;
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+    if (wakeLock || wakeAsking || document.hidden || !navigator.wakeLock) return;
+    wakeAsking = true;
+    navigator.wakeLock.request("screen").then(function (l) {
+      wakeAsking = false;
+      if (!wakeWant) { l.release().catch(function () {}); return; }
+      wakeLock = l; note("wake-on");
+      l.addEventListener("release", function () { if (wakeLock === l) wakeLock = null; });
+    }).catch(function (e) { wakeAsking = false; note("wake-refused:" + (e && e.name)); });
+  }
+  function wakeOff(now) {
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+    if (!now) { wakeTimer = setTimeout(function () { wakeTimer = null; wakeOff(true); }, WAKE_IDLE_MS); return; }
+    wakeWant = false;
+    var l = wakeLock; wakeLock = null;
+    if (l) { note("wake-off"); l.release().catch(function () {}); }
+  }
+
   function setState(s, msg) {
     if (s !== state) note("state:" + s);
+    if (s === "idle") { if (state !== "idle" || wakeWant) wakeOff(!open); } else wakeOn();
     state = s;
     wrap.classList.remove("listening", "thinking", "speaking");
     if (s !== "idle") wrap.classList.add(s);
@@ -1246,6 +1274,10 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   }
   function listen(interruptOnly, isRestart) {
     if (!SR || !open) return;
+    if (document.hidden) {   // the screen went off or the tab is behind: listen again on return
+      if (!interruptOnly) { resumeOnShow = true; setState("idle", "Tap to speak, or type below."); }
+      return;
+    }
     if (!isRestart) { quietRestarts = 0; listenSince = Date.now(); }
     var my = convo;
     clearBuffer();
@@ -1442,16 +1474,30 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     try { if (recog) recog.abort(); } catch (e) {}
     clearBuffer();
     shutUp();
+    resumeOnShow = false;
     setState("idle");
+    wakeOff(true);
   }
 
-  // free the microphone when the tab is hidden, so the tab in front can hear
+  // free the microphone when the tab is hidden, so the tab in front can hear; when the visitor
+  // comes back (unlocks the phone, returns to the tab) mid-conversation, listen again by itself
   document.addEventListener("visibilitychange", function () {
-    if (!open || !SR || !document.hidden) return;
-    note("tab-hidden");
-    convo++; clearBuffer();
-    try { if (recog) recog.abort(); } catch (e) {}
-    setState("idle", "Tap to speak, or type below.");
+    if (!open || waiting || !SR) return;
+    if (document.hidden) {
+      note("tab-hidden");
+      if (state === "listening" || state === "thinking" || (state === "idle" && Date.now() - lastTalk < WAKE_IDLE_MS)) resumeOnShow = true;
+      if (state !== "listening") return;   // an answer on its way or being spoken carries on
+      convo++; clearBuffer();
+      try { if (recog) recog.abort(); } catch (e) {}
+      setState("idle", "Tap to speak, or type below.");
+      return;
+    }
+    note("tab-shown");
+    if (wakeWant) wakeOn();
+    if (!resumeOnShow || wrap.classList.contains("typing")) return;
+    resumeOnShow = false;
+    if (actx && actx.state !== "running") { try { actx.resume().catch(function () {}); } catch (e) {} }
+    setTimeout(function () { if (open && !document.hidden && state === "idle") listen(); }, 400);
   });
 
   $(".orb").addEventListener("click", function () {
