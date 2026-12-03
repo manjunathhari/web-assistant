@@ -68,7 +68,7 @@ radial-gradient(circle at 70% 82%,rgba(186,230,253,.25) 0,transparent 30%)}\
 @keyframes breathe{50%{box-shadow:0 0 32px 10px rgba(56,189,248,.8),inset 0 0 22px rgba(56,189,248,.55)}}\
 @keyframes pulse{50%{transform:scale(1.1)}}\
 @keyframes glow{to{box-shadow:0 0 38px 14px rgba(56,189,248,.75),inset 0 0 24px rgba(125,211,252,.55)}}\
-.stage{display:none;position:absolute;inset:0;background:radial-gradient(ellipse at 40% 45%,#0b1a36 0,#050b1c 55%,#01030b 100%);\
+.stage{display:none;position:absolute;inset:0;background:radial-gradient(ellipse at 40% 45%,#071022 0,#02040b 50%,#000 100%);\
 animation:fadein .45s ease-out}\
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}\
 .stage canvas:active{cursor:grabbing}\
@@ -140,7 +140,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 </style>\
 <div class="wrap">\
   <div class="stage"><canvas class="big"></canvas><div class="tip"></div>\
-    <button class="shut" aria-label="Close">×</button><div class="info" aria-live="polite"></div><div class="key"></div><div class="hint">Drag to turn · scroll to zoom · tap a dot</div></div>\
+    <button class="shut" aria-label="Close">×</button><div class="info" aria-live="polite"></div><div class="key"></div><div class="hint">Drag to turn · scroll to fly · tap a dot or a planet</div></div>\
   <div class="panel" role="dialog" aria-label="Website assistant">\
     <div class="top"><span class="title"></span><button class="x" aria-label="Close" title="Close (the orb stays)">×</button></div>\
     <div class="log" aria-live="polite"></div>\
@@ -168,6 +168,155 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
   var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
   var FILE_COLOUR = "196,181,253";
+
+  /* ------------------------------------------------------------ deep space behind the galaxy */
+  // A quiet backdrop for the full-page galaxy only: far stars, a few faint nebulae, and some
+  // very distant planets and asteroids that turn slowly on their own. Everything sits far
+  // outside the notes (which fill a sphere of radius 1), stays dim, and fades further while an
+  // answer is lit, so the notes stay easy to read. Scroll out to travel; tap a planet or a
+  // nebula to fly to it and drag to look around it; tap empty space to come back.
+  function rng(seed) {   // small seeded random, so space looks the same on every visit
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function canvasOf(w, h) { var c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+  function unitVec(R) {
+    var z = R() * 2 - 1, a = R() * 6.283, s = Math.sqrt(1 - z * z);
+    return { x: s * Math.cos(a), y: s * Math.sin(a), z: z };
+  }
+
+  // a nebula as one soft picture: wisps of gas built from many faint glows along drifting
+  // paths, a brighter heart, dark dust lanes cut through it and a few young stars inside
+  function nebulaSprite(seed, cols, core, shape) {
+    var S = 512, c = canvasOf(S, S), g = c.getContext("2d"), R = rng(seed), k, j;
+    g.globalCompositeOperation = "lighter";
+    for (k = 0; k < 40; k++) {
+      var col = cols[k % cols.length], a = R() * 6.283;
+      var x = S / 2 + (R() - 0.5) * S * 0.3, y = S / 2 + (R() - 0.5) * S * 0.3;
+      for (j = 0; j < 46; j++) {
+        a += (R() - 0.5) * 0.7;
+        x += Math.cos(a) * S * 0.016 * (shape === "wings" ? 1.6 : 1);
+        y += Math.sin(a) * S * 0.016 * (shape === "wings" ? 0.55 : 1);
+        var dx = (x - S / 2) / (S * 0.47), dy = (y - S / 2) / (S * 0.47);
+        var fall = 1 - Math.sqrt(dx * dx + dy * dy);
+        if (fall <= 0) continue;
+        var r = S * (0.012 + R() * (j % 3 ? 0.03 : 0.08)), gr = g.createRadialGradient(x, y, 0, x, y, r);
+        gr.addColorStop(0, "rgba(" + col + "," + (0.07 * fall) + ")");
+        gr.addColorStop(1, "rgba(" + col + ",0)");
+        g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+      }
+    }
+    if (core) {
+      var cg = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.2);
+      cg.addColorStop(0, "rgba(" + core + ",.4)"); cg.addColorStop(1, "rgba(" + core + ",0)");
+      g.fillStyle = cg; g.fillRect(0, 0, S, S);
+    }
+    g.globalCompositeOperation = "destination-out";   // dust lanes
+    for (k = 0; k < 40; k++) {
+      var ux = S / 2 + (R() - 0.5) * S * 0.7, uy = S / 2 + (R() - 0.5) * S * 0.7, ur = S * (0.02 + R() * 0.06);
+      var dg = g.createRadialGradient(ux, uy, 0, ux, uy, ur);
+      dg.addColorStop(0, "rgba(0,0,0,.35)"); dg.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = dg; g.fillRect(ux - ur, uy - ur, 2 * ur, 2 * ur);
+    }
+    g.globalCompositeOperation = "source-over";
+    for (k = 0; k < 26; k++) {
+      var sx = S / 2 + (R() - 0.5) * S * 0.6, sy = S / 2 + (R() - 0.5) * S * 0.6;
+      g.fillStyle = "rgba(255,255,255," + (0.25 + R() * 0.5) + ")";
+      g.fillRect(sx, sy, R() < 0.2 ? 2 : 1, R() < 0.2 ? 2 : 1);
+    }
+    return c;
+  }
+
+  // a planet's surface, unrolled: 360 degrees across, drawn twice side by side so it can wrap
+  function planetTexture(seed, kind) {
+    var W = 256, H = 128, c = canvasOf(W * 2, H), g = c.getContext("2d"), R = rng(seed), y, k;
+    if (kind === "gas") {   // soft bands of cream, sand and rust
+      var band = ["222,196,160", "196,150,110", "232,214,186", "170,120,90", "214,180,140"];
+      for (y = 0; y < H; y++) {
+        var b = band[Math.floor((Math.sin(y * 0.19 + R() * 0.3) + Math.sin(y * 0.07) + 2) * 1.24) % band.length];
+        g.fillStyle = "rgb(" + b + ")"; g.fillRect(0, y, W, 1);
+      }
+      for (k = 0; k < 90; k++) {   // swirls along the bands
+        var x = R() * W, yy = R() * H, w = 8 + R() * 30;
+        g.fillStyle = "rgba(" + band[k % band.length] + ",.5)";
+        g.beginPath(); g.ellipse(x, yy, w, 1.5 + R() * 2.5, 0, 0, 6.283); g.fill();
+        g.beginPath(); g.ellipse(x - W, yy, w, 1.5, 0, 0, 6.283); g.fill();
+      }
+      g.fillStyle = "rgba(190,110,80,.75)";   // one great storm
+      g.beginPath(); g.ellipse(W * 0.3, H * 0.62, 11, 6, 0, 0, 6.283); g.fill();
+    } else if (kind === "ice") {   // pale blue with white streaks
+      g.fillStyle = "rgb(110,160,200)"; g.fillRect(0, 0, W, H);
+      for (k = 0; k < 160; k++) {
+        g.fillStyle = R() < 0.5 ? "rgba(225,240,250,.35)" : "rgba(60,110,160,.35)";
+        var ex = R() * W, ey = R() * H;
+        g.beginPath(); g.ellipse(ex, ey, 6 + R() * 22, 1 + R() * 3, (R() - 0.5) * 0.3, 0, 6.283); g.fill();
+        g.beginPath(); g.ellipse(ex - W, ey, 6 + R() * 22, 1 + R() * 3, 0, 0, 6.283); g.fill();
+      }
+      g.fillStyle = "rgba(240,248,255,.7)"; g.fillRect(0, 0, W, 9); g.fillRect(0, H - 9, W, 9);
+    } else {   // rocky and rusty, with craters
+      g.fillStyle = "rgb(150,92,70)"; g.fillRect(0, 0, W, H);
+      for (k = 0; k < 220; k++) {
+        var cx = R() * W, cy = R() * H, cr = 1 + Math.pow(R(), 3) * 12;
+        g.fillStyle = R() < 0.5 ? "rgba(90,52,40,.45)" : "rgba(196,140,110,.35)";
+        [cx, cx - W, cx + W].forEach(function (px) { g.beginPath(); g.arc(px, cy, cr, 0, 6.283); g.fill(); });
+      }
+    }
+    g.drawImage(c, 0, 0, W, H, W, 0, W, H);
+    return { img: c, W: W, H: H };
+  }
+
+  function makeSpace(small) {
+    var R = rng(7), sp = { stars: [], nebulae: [], planets: [], rocks: [] }, i;
+    var nStars = small ? 900 : 1800;
+    for (i = 0; i < nStars; i++) {   // far stars, mostly faint, a few warm or blue
+      var d = unitVec(R), r = 260 + R() * 160, m = Math.pow(R(), 5), pick = R();
+      sp.stars.push({ x: d.x * r, y: d.y * r, z: d.z * r, m: m, tw: R() * 6.283,
+        col: pick < 0.12 ? "255,214,170" : pick < 0.3 ? "190,215,255" : "235,240,255" });
+    }
+    // five nebulae, after the reference pictures: a rose-and-amber cloud (Orion), an orange
+    // shell with a blue heart (a planetary nebula), a teal-and-gold one (Eagle), and two quieter
+    // ones in violet and rose so some colour is always somewhere in view; far and faint
+    [[{ x: -0.55, y: -0.35, z: 0.76 }, 150, 60, ["236,72,153", "251,146,60", "192,132,252", "244,114,182"], "254,240,200", "cloud", 0.55],
+     [{ x: 0.7, y: 0.2, z: -0.68 }, 170, 46, ["234,88,12", "249,115,22", "251,146,60"], "125,211,252", "wings", 0.5],
+     [{ x: 0.25, y: 0.8, z: 0.55 }, 190, 70, ["45,212,191", "250,204,21", "56,189,248", "20,120,140"], "", "cloud", 0.42],
+     [{ x: -0.6, y: 0.1, z: -0.8 }, 170, 80, ["99,102,241", "56,189,248", "168,85,247"], "191,219,254", "cloud", 0.4],
+     [{ x: 0.92, y: -0.35, z: 0.18 }, 160, 64, ["244,114,182", "251,146,60", "190,24,93"], "", "cloud", 0.4]
+    ].forEach(function (n, k) {
+      sp.nebulae.push({ x: n[0].x * n[1], y: n[0].y * n[1], z: n[0].z * n[1], rad: n[2], a: n[6],
+        img: nebulaSprite(11 + k * 7, n[3], n[4], n[5]), fly: n[2] * 1.6 });
+    });
+    // distant planets: a ringed gas giant, a small ice world and a rusty rock
+    [[{ x: -0.82, y: 0.22, z: 0.52 }, 58, 2.4, "gas", 1, 0.00006],
+     [{ x: 0.66, y: -0.34, z: -0.66 }, 44, 0.8, "ice", 0, 0.00011],
+     [{ x: 0.35, y: 0.5, z: 0.8 }, 70, 1.4, "rock", 0, 0.00008]
+    ].forEach(function (p, k) {
+      var len = Math.sqrt(p[0].x * p[0].x + p[0].y * p[0].y + p[0].z * p[0].z);
+      sp.planets.push({ x: p[0].x / len * p[1], y: p[0].y / len * p[1], z: p[0].z / len * p[1], rad: p[2],
+        tex: planetTexture(21 + k, p[3]), ring: p[4], spin: p[5], phase: R(), tilt: -0.35 + R() * 0.2, fly: p[2] * 4 });
+    });
+    // asteroids: a loose belt beyond the gas giant, and a few strays
+    var belt = sp.planets[0];
+    for (i = 0; i < (small ? 40 : 70); i++) {
+      var ang = R() * 6.283, br = 7 + R() * 3;
+      addRock(belt.x + Math.cos(ang) * br, belt.y + (R() - 0.5) * 1.2, belt.z + Math.sin(ang) * br, 0.05 + Math.pow(R(), 2) * 0.22);
+    }
+    for (i = 0; i < 16; i++) {
+      var dd = unitVec(R), rr = 14 + R() * 26;
+      addRock(dd.x * rr, dd.y * rr, dd.z * rr, 0.05 + R() * 0.14);
+    }
+    function addRock(x, y, z, size) {
+      var n = 7 + Math.floor(R() * 5), pts = [];
+      for (var j = 0; j < n; j++) pts.push([Math.cos(j / n * 6.283), Math.sin(j / n * 6.283), 0.6 + R() * 0.45]);
+      var tone = 90 + Math.floor(R() * 50);
+      sp.rocks.push({ x: x, y: y, z: z, size: size, pts: pts, ang: R() * 6.283, spin: (R() - 0.5) * 0.0012,
+        col: tone + "," + Math.floor(tone * 0.9) + "," + Math.floor(tone * 0.82), fly: Math.max(0.8, size * 10) });
+    }
+    return sp;
+  }
   function colourOf(o) {
     if (o.group === "files") return FILE_COLOUR;
     return SITE_COLOURS[(o.si || 0) % SITE_COLOURS.length];
@@ -284,6 +433,134 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     v.lit = {}; v.src = []; v.focus = null; v.hover = null; v.held = 0; v.sparks = [];
     v.pts = [];
 
+    // ---- deep space (full page only)
+    var space = big ? makeSpace(Math.min(window.innerWidth, window.innerHeight) < 600) : null;
+    var SUN = { x: -0.62, y: -0.48, z: -0.62 };   // where the light comes from, far away
+    function cam(x, y, z) {   // a point in the world -> camera space (z is depth ahead)
+      var c = v.rc; x -= v.f.x; y -= v.f.y; z -= v.f.z;
+      var x1 = x * c[0] - z * c[1], z1 = x * c[1] + z * c[0];
+      return { x: x1, y: y * c[2] - z1 * c[3], z: y * c[3] + z1 * c[2] + v.dist };
+    }
+    function turn(x, y, z) {   // a direction -> camera space (no move, no depth offset)
+      var c = v.rc, x1 = x * c[0] - z * c[1], z1 = x * c[1] + z * c[0];
+      return { x: x1, y: y * c[2] - z1 * c[3], z: y * c[3] + z1 * c[2] };
+    }
+    function scr(p) { var s = v.F / p.z; return { x: v.ox + p.x * s, y: v.oy + p.y * s, s: s, z: p.z }; }
+
+    function drawPlanet(p, q, t, dim) {
+      var r = p.rad * q.s;
+      if (r < 1.2) { ctx.fillStyle = "rgba(220,220,230," + 0.5 * dim + ")"; ctx.fillRect(q.x, q.y, 1.2, 1.2); return; }
+      var L = turn(SUN.x, SUN.y, SUN.z), ll = Math.sqrt(L.x * L.x + L.y * L.y) || 1;
+      var hx = q.x + L.x / ll * r * 0.75, hy = q.y + L.y / ll * r * 0.75;
+      var far = Math.max(0.5, Math.min(1, 1.25 - q.z / 90)) * dim;   // dimmer the farther away
+      ctx.save(); ctx.globalAlpha = far;
+      if (p.ring) ring(p, q, r, true);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, 6.283); ctx.clip();
+      ctx.globalAlpha = 1; ctx.fillStyle = "#000"; ctx.fillRect(q.x - r, q.y - r, 2 * r, 2 * r);
+      // the surface, sliced in columns and bent round the ball, sliding as it turns
+      var T = p.tex, N = Math.max(8, Math.min(48, Math.round(r / 2))), ph = (p.phase + (calm ? 0 : t * p.spin)) % 1;
+      for (var i = 0; i < N; i++) {
+        var x0 = -1 + 2 * i / N, x1 = -1 + 2 * (i + 1) / N;
+        var u0 = (ph + (Math.asin(x0) / Math.PI + 0.5) * 0.5) * T.W, u1 = (ph + (Math.asin(x1) / Math.PI + 0.5) * 0.5) * T.W;
+        ctx.drawImage(T.img, u0 % T.W, 0, Math.max(0.5, u1 - u0), T.H, q.x + x0 * r, q.y - r, r * 2 / N + 0.6, r * 2);
+      }
+      // night side and a soft edge
+      var sh = ctx.createRadialGradient(hx, hy, r * 0.05, hx, hy, r * 2.1);
+      sh.addColorStop(0, "rgba(0,0,0,0)"); sh.addColorStop(0.3, "rgba(0,0,0,.15)"); sh.addColorStop(0.55, "rgba(1,2,8,.8)"); sh.addColorStop(0.75, "rgba(1,2,8,.97)");
+      ctx.fillStyle = sh; ctx.fillRect(q.x - r, q.y - r, 2 * r, 2 * r);
+      ctx.fillStyle = "rgba(1,3,10," + (1 - far) + ")"; ctx.fillRect(q.x - r, q.y - r, 2 * r, 2 * r);
+      ctx.restore();
+      var rim = ctx.createRadialGradient(q.x, q.y, r * 0.9, q.x, q.y, r * 1.12);   // thin atmosphere
+      rim.addColorStop(0, "rgba(160,200,255,0)"); rim.addColorStop(0.5, "rgba(160,200,255,.12)"); rim.addColorStop(1, "rgba(160,200,255,0)");
+      ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(q.x, q.y, r * 1.12, 0, 6.283); ctx.fill();
+      if (p.ring) ring(p, q, r, false);
+      ctx.restore();
+    }
+    function ring(p, q, r, back) {   // the ring: the far half behind the ball, the near half in front
+      ctx.save();
+      ctx.translate(q.x, q.y); ctx.rotate(p.tilt);
+      ctx.beginPath();
+      if (back) ctx.rect(-r * 3, -r * 3, r * 6, r * 3); else ctx.rect(-r * 3, 0, r * 6, r * 3);
+      ctx.clip();
+      for (var k = 0; k < 9; k++) {
+        var rr = r * (1.45 + k * 0.1);
+        ctx.strokeStyle = "rgba(225,205,170," + (k === 4 ? 0.05 : 0.16 + 0.1 * Math.sin(k * 1.7)) + ")";
+        ctx.lineWidth = Math.max(0.6, r * 0.09);
+        ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 0.26, 0, 0, 6.283); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    function drawRock(k, q, t, dim) {
+      var s = k.size * q.s;
+      dim *= Math.max(0.45, Math.min(1, 1.2 - q.z / 50));
+      if (s < 0.8) { ctx.fillStyle = "rgba(" + k.col + "," + 0.6 * dim + ")"; ctx.fillRect(q.x, q.y, 1, 1); return; }
+      var a = k.ang + (calm ? 0 : t * k.spin), L = turn(SUN.x, SUN.y, SUN.z);
+      var gr = ctx.createLinearGradient(q.x + L.x * s, q.y + L.y * s, q.x - L.x * s, q.y - L.y * s);
+      gr.addColorStop(0, "rgba(" + k.col + "," + 0.85 * dim + ")"); gr.addColorStop(1, "rgba(8,8,12," + 0.85 * dim + ")");
+      ctx.fillStyle = gr; ctx.beginPath();
+      k.pts.forEach(function (pt, j) {
+        var x = (pt[0] * Math.cos(a) - pt[1] * Math.sin(a)) * pt[2] * s, y = (pt[0] * Math.sin(a) + pt[1] * Math.cos(a)) * pt[2] * s * 0.8;
+        if (j) ctx.lineTo(q.x + x, q.y + y); else ctx.moveTo(q.x + x, q.y + y);
+      });
+      ctx.closePath(); ctx.fill();
+    }
+
+    v.sky = space;
+    v.space = [];   // what is on screen this frame and can be tapped: [x, y, radius, body]
+    function drawSpace(t, dim) {
+      v.space = [];
+      // stars
+      space.stars.forEach(function (s) {
+        var p = cam(s.x, s.y, s.z);
+        if (p.z < 1) return;
+        var q = scr(p), a = (0.18 + s.m * 0.75) * dim * (calm ? 1 : 0.85 + 0.15 * Math.sin(t / 1400 + s.tw));
+        if (q.x < -4 || q.y < -4 || q.x > v.w + 4 || q.y > v.h + 4) return;
+        var z = 0.6 + s.m * 1.6;
+        ctx.fillStyle = "rgba(" + s.col + "," + a + ")";
+        ctx.fillRect(q.x - z / 2, q.y - z / 2, z, z);
+        if (s.m > 0.55) {   // the brightest few get faint spikes, as in a telescope picture
+          ctx.fillStyle = "rgba(" + s.col + "," + a * 0.25 + ")";
+          ctx.fillRect(q.x - z * 4, q.y - 0.3, z * 8, 0.6); ctx.fillRect(q.x - 0.3, q.y - z * 4, 0.6, z * 8);
+        }
+      });
+      // nebulae
+      ctx.globalCompositeOperation = "lighter";
+      space.nebulae.forEach(function (n) {
+        var p = cam(n.x, n.y, n.z);
+        if (p.z < 2) return;
+        var q = scr(p), r = n.rad * q.s;
+        if (q.x + r < 0 || q.y + r < 0 || q.x - r > v.w || q.y - r > v.h) return;
+        ctx.globalAlpha = n.a * dim * Math.min(1, (p.z - 2) / (n.rad * 0.8));   // thin out when you are inside it
+        ctx.drawImage(n.img, q.x - r, q.y - r, r * 2, r * 2);
+        v.space.push([q.x, q.y, r * 0.35, n]);
+      });
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      // planets and asteroids, far ones first
+      var bodies = [];
+      space.planets.forEach(function (p) { var c = cam(p.x, p.y, p.z); if (c.z > 0.3) bodies.push([c.z, p, c]); });
+      space.rocks.forEach(function (k) { var c = cam(k.x, k.y, k.z); if (c.z > 0.3) bodies.push([c.z, k, c]); });
+      bodies.sort(function (a, b) { return b[0] - a[0]; });
+      bodies.forEach(function (b) {
+        var q = scr(b[2]), o = b[1], rr = (o.rad || o.size * 1.3) * q.s;
+        if (q.x + rr * 3 < 0 || q.y + rr * 3 < 0 || q.x - rr * 3 > v.w || q.y - rr * 3 > v.h) return;
+        if (o.tex) drawPlanet(o, q, t, dim); else drawRock(o, q, t, dim);
+        v.space.push([q.x, q.y, Math.max(rr, 10), o]);
+      });
+    }
+    // tap in space: the nearest thing under the finger, planets and rocks before nebulae
+    v.pickSpace = function (mx, my) {
+      for (var i = v.space.length - 1; i >= 0; i--) {
+        var e = v.space[i], dx = e[0] - mx, dy = e[1] - my;
+        if (dx * dx + dy * dy < e[2] * e[2]) return e[3];
+      }
+      return null;
+    };
+    v.flyTo = function (o) {   // go to a planet, rock or nebula and look at it from close by
+      v.lit = {}; v.src = []; v.focus = null;
+      v.tf = { x: o.x, y: o.y, z: o.z }; v.tDist = o.fly;
+    };
+
     v.resize = function () {
       var dpr = Math.min(window.devicePixelRatio || 1, 2), w = canvas.clientWidth, h = canvas.clientHeight;
       canvas.width = Math.max(1, w * dpr); canvas.height = Math.max(1, h * dpr);
@@ -327,6 +604,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var F = Math.min(v.w, v.h) * (big ? 0.95 : 0.9), ox = v.w / 2, oy = v.h / 2;
       if (big && full && v.w > 700) ox = (v.w - Math.min(390, v.w * 0.42)) / 2;   // keep clear of the side board
       if (big && full && v.w <= 700) oy = v.h * 0.27;
+      v.F = F; v.ox = ox; v.oy = oy; v.rc = [cy, sy, cx, sx];
       v.pts = G.nodes.map(function (o) {
         var x = o.x - v.f.x, y = o.y - v.f.y, z = o.z - v.f.z;
         var x1 = x * cy - z * sy, z1 = x * sy + z * cy;
@@ -345,6 +623,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, v.w, v.h);
       var anyLit = false; for (var k in v.lit) { anyLit = true; break; }
+      if (space) drawSpace(t, anyLit ? 0.45 : 1);   // dimmer while an answer is lit
       var unit = Math.min(v.w, v.h) / (big ? 420 : 76);
       var breathe = state === "listening" ? 0.15 * Math.sin(t / 180) : 0;
 
@@ -470,6 +749,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // drag to turn, wheel or pinch to zoom, tap a dot to fly to it (full page only)
   (function () {
     var c = $(".big"), ptrs = {}, last = null, moved = 0, pinch = 0;
+    var FAR = 90;   // how far out you can travel into space
     c.addEventListener("pointerdown", function (e) {
       ptrs[e.pointerId] = { x: e.clientX, y: e.clientY }; moved = 0; last = { x: e.clientX, y: e.clientY };
       try { c.setPointerCapture(e.pointerId); } catch (err) {}
@@ -484,7 +764,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var ids = Object.keys(ptrs);
       if (ids.length === 2) {
         var a = ptrs[ids[0]], b = ptrs[ids[1]], d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (pinch) big.tDist = big.dist = Math.max(0.6, Math.min(6, big.dist * pinch / d));
+        if (pinch) big.tDist = big.dist = Math.max(0.6, Math.min(FAR, big.dist * pinch / d));
         pinch = d; moved = 99; return;
       }
       var dx = e.clientX - last.x, dy = e.clientY - last.y;
@@ -497,7 +777,10 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       var r = c.getBoundingClientRect();
       if (ptrs[e.pointerId] && moved < 6 && Object.keys(ptrs).length === 1) {
         var o = big.pick(e.clientX - r.left, e.clientY - r.top);
-        if (o && o.id >= 0) showSource(o.id); else { big.reset(); hideInfo(); }
+        var far = !o && big.pickSpace(e.clientX - r.left, e.clientY - r.top);
+        if (o && o.id >= 0) showSource(o.id);
+        else if (far) { big.flyTo(far); hideInfo(); }
+        else { big.reset(); hideInfo(); }
       }
       delete ptrs[e.pointerId]; pinch = 0;
     }
@@ -506,7 +789,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     c.addEventListener("pointerleave", function () { big.hover = null; });
     c.addEventListener("wheel", function (e) {
       e.preventDefault();
-      big.tDist = Math.max(0.6, Math.min(6, big.tDist * (e.deltaY > 0 ? 1.12 : 0.89)));
+      big.tDist = Math.max(0.6, Math.min(FAR, big.tDist * (e.deltaY > 0 ? 1.12 : 0.89)));
     }, { passive: false });
   })();
 
