@@ -13,7 +13,12 @@
    recognition (e.g. Firefox), a small text box is shown instead.
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
    bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button.
-   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones). */
+   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones).
+   In the page instead of floating: add data-mount="#some-id" (any CSS selector) and the orb sits inside
+   that element, centred, as part of the page; its panel opens above it in the same place. A question
+   still opens the full-page view, and closing it puts the orb back in the page. If nothing on the page
+   matches, the orb floats as usual. No element above it may use a CSS transform or filter, or the
+   full-page view would be cut to that element. */
 (function () {
   // How long to wait after the visitor pauses before sending what they said (ms).
   var FINISH_MS = 800;
@@ -41,6 +46,9 @@
     POS === "bottom-center" || POS === "center" ? "left:50%;transform:translateX(-50%);" :
     POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
+  // In the page (data-mount): a normal block inside the named element, not pinned to the screen.
+  var MOUNT = (script && script.getAttribute("data-mount")) || "";
+  var HOST_IN_PAGE = "position:relative;display:block;width:100%;pointer-events:none;";
   host.style.cssText = HOST_SMALL;
   // Orb size in pixels: 120 by default (100 on small phones); data-size="140" on the script tag changes it.
   var ORB = parseInt(script && script.getAttribute("data-size"), 10);
@@ -75,6 +83,9 @@ animation:fadein .45s ease-out}\
 .full .stage{display:block}\
 .full .orb{display:none}\
 .center .orb{margin:0 auto}.center .panel{margin-left:auto;margin-right:auto}\
+.inpage:not(.full){display:flex;flex-direction:column;align-items:center}\
+.inpage:not(.full) .orb{order:-1;margin:0 auto 16px}\
+.inpage:not(.full) .panel{width:min(100%,620px);max-width:100%;margin-bottom:0;background:rgba(15,23,42,.94)}\
 @keyframes fadein{from{opacity:0;transform:scale(.96)}}\
 .tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
 background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
@@ -1544,7 +1555,17 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   (document.body ? Promise.resolve() : new Promise(function (r) { document.addEventListener("DOMContentLoaded", r); }))
     .then(function () {
-      document.body.appendChild(host);
+      var target = null;
+      if (MOUNT) { try { target = document.querySelector(MOUNT); } catch (e) {} }
+      if (target) {   // sit in the page: goFull()/leaveFull() switch between HOST_FULL and this
+        HOST_SMALL = HOST_IN_PAGE;
+        host.style.cssText = HOST_SMALL;
+        wrap.classList.add("center", "inpage");
+        target.appendChild(host);
+      } else {
+        if (MOUNT) note("mount-not-found");
+        document.body.appendChild(host);
+      }
       attached = true; while (afterAttach.length) afterAttach.shift()();
       mini.resize(); big.resize();
       if (!running) { running = true; requestAnimationFrame(frame); }

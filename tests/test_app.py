@@ -201,6 +201,7 @@ def test_ask_rate_limit(client, monkeypatch):
 def test_widget_is_public(client):
     r = client.get("/widget.js")
     assert r.status_code == 200 and "attachShadow" in r.text
+    assert "data-mount" in r.text   # the in-the-page option (its behaviour is tested in test_widget_browser.py)
 
 
 def test_oversized_requests_are_refused(client):
