@@ -175,3 +175,24 @@ def test_a_script_tag_placed_above_its_element_still_finds_it(browser, website):
     page = browser.new_page(viewport={"width": 1000, "height": 700})
     w = load(page, f"{website}/early.html")
     assert w["parent"] == "emma" and w["position"] != "fixed"
+
+
+def test_in_the_page_a_tap_before_her_settings_arrive_still_gets_her_own_name_and_greeting(browser, website, fresh_db):
+    fresh_db.set_settings({"assistant_name": "Asha", "greeting": "Namaste, I am Asha."})
+    page = browser.new_page(viewport={"width": 1000, "height": 700})
+    held = []
+    page.route("**/api/config", lambda r: held.append(r))   # a slow connection: her settings are held back until the test lets them go
+    page.goto(f"{website}/inpage.html")
+    page.wait_for_function("() => %s" % HOST)
+    page.locator(".orb").dispatch_event("click")
+    w = page.evaluate(WHERE)
+    assert w["full"], "the full-page view opens at once"
+    assert not w["open"], "but she waits for her own name and greeting before she opens her message box"
+    held[0].continue_()
+    page.wait_for_function("() => %s.shadowRoot.querySelector('.wrap').classList.contains('open')" % HOST)
+    said = page.evaluate("() => { const r = %s.shadowRoot; return [r.querySelector('.title').textContent, r.querySelector('.log').textContent]; }" % HOST)
+    assert said[0] == "Asha" and "Namaste, I am Asha." in said[1]
+    # closing before a late opening must not leave the message box open with the page back in view
+    page.locator(".shut").dispatch_event("click")
+    w = page.evaluate(WHERE)
+    assert not w["full"] and not w["open"]

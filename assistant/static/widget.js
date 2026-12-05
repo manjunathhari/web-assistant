@@ -175,7 +175,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   micBtn.style.display = SR ? "inline-block" : "none";
 
   /* ------------------------------------------------------------ the galaxy of the site */
-  var G = { nodes: [], links: [], byId: {}, adj: {} };
+  // byId and adj are keyed by ids the server sends: plain maps with no inherited names ("__proto__", "constructor")
+  var G = { nodes: [], links: [], byId: Object.create(null), adj: Object.create(null) };
   // One colour per website, from most pages to fewest (the server sends them in that order):
   // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
   var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
@@ -343,7 +344,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       for (var i = 0; i < 36; i++) nodes.push({ id: -1 - i, label: "", group: "website" });
       links = [];
     }
-    G = { nodes: [], links: [], byId: {}, adj: {} };
+    G = { nodes: [], links: [], byId: Object.create(null), adj: Object.create(null) };
     var sites = ((data && data.sites) || []).slice();
     nodes.forEach(function (n) { if (n.site && sites.indexOf(n.site) < 0) sites.push(n.site); });
     nodes.forEach(function (n) {
@@ -1256,8 +1257,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   /* When recognition hears nothing, measure the microphone directly for two seconds. This tells
      a silent microphone apart from a speech service problem, and which device each one uses
-     (Chrome's speech recognition uses the computer's default microphone). Device names and a
-     loudness number only; no audio is kept or sent. */
+     (Chrome's speech recognition uses the computer's default microphone). A loudness number and
+     whether the site's microphone is the default one; no audio and no device name is kept or sent. */
   function micCheck() {
     var md = navigator.mediaDevices;
     if (!md || !md.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) return;
@@ -1278,7 +1279,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         md.enumerateDevices().then(function (ds) {
           var def = ds.filter(function (d) { return d.kind === "audioinput" && d.deviceId === "default"; })[0];
           // not the devices' names (they can carry a person's name), only whether the two are the same one
-          var same = def ? (def.label.replace(/^Default - /, "") === label ? "yes" : "no") : "?";
+          var bare = function (l) { return String(l || "").replace(/^[^-]{1,20} - /, ""); };   // "Default - Mic" -> "Mic"
+          var same = def ? (bare(def.label) === bare(label) ? "yes" : "no") : "?";
           note("mic-check level=" + peak.toFixed(3) + " site-mic-is-default=" + same);
           if (peak > 0.02) setState(state, "Your microphone works, but Chrome's speech service isn't getting it. Make this mic the default in your computer's sound settings, then reload.");
           else setState(state, "Your microphone is sending silence. Check it isn't muted, and pick the right one in your computer's sound settings.");
@@ -1414,6 +1416,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   var attached = false, afterAttach = [];
   function whenAttached(f) { if (attached) f(); else afterAttach.push(f); }
+  // Her name and greeting come from the server. In the page a tap can land before they do: the full-page view opens
+  // at once, and her message box (and her spoken greeting) wait for them, so she never opens as "Assistant".
+  var cfgSettled = false, afterConfig = [];
+  function whenConfig(f) { if (cfgSettled) f(); else afterConfig.push(f); }
+  function configSettled() { if (cfgSettled) return; cfgSettled = true; while (afterConfig.length) afterConfig.shift()(); }
 
   // In the page the host leaves the page's flow for the full-page view: hold its place so the page does not move.
   var held = false;
@@ -1529,9 +1536,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   $(".orb").addEventListener("click", function () {
     unlockAudio();
     if (INPAGE) {   // in the page: a tap opens the full-page view at once, and she greets and listens
-      holdPlace();   // before the panel opens, while the orb and its label are still as the page shows them
-      if (!open) openPanel();
+      holdPlace();   // while the orb and its label are still as the page shows them
       goFull();
+      if (!open) whenConfig(function () { if (full && !open) openPanel(); });   // not if they closed it meanwhile
       return;
     }
     if (waiting) activate(); else if (open) closePanel(); else openPanel();
@@ -1568,7 +1575,9 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   });
 
   fetch(API + "/api/config").then(function (r) { return r.json(); })
-    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; whenAttached(openQuiet); }).catch(function () { note("config-error-blocked"); });
+    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; configSettled(); whenAttached(openQuiet); })
+    .catch(function () { note("config-error-blocked"); configSettled(); });
+  setTimeout(configSettled, 2500);   // a server that never answers must not keep her message box shut
   setGraph(null);
   fetch(API + "/api/graph").then(function (r) { return r.json(); })
     .then(function (g) { if (g && g.nodes && g.nodes.length) setGraph(g); }).catch(function () {});
