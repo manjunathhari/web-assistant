@@ -220,6 +220,16 @@ def test_each_website_is_named_in_the_graph_most_pages_first(fresh_db):
     assert {n["label"] or "file": n["url"] for n in g["nodes"]}["file"] == ""   # an uploaded file has no address
 
 
+def test_new_uploads_keep_their_dot_when_the_graph_is_full(fresh_db, monkeypatch):
+    monkeypatch.setattr(notes, "MAX_GRAPH_NODES", 3)
+    for i in range(3):
+        notes.add_note(f"P{i}", "page", "page", f"https://x.test/p{i}/")
+    up = notes.add_note("Hernia", "uploaded later", "upload", "hernia.md")
+    g = notes.public_graph()
+    ids = [n["id"] for n in g["nodes"]]
+    assert len(ids) == 3 and up in ids and ids == sorted(ids)   # the owner's note wins over an extra page
+
+
 def test_blog_sitemaps_are_read_last(monkeypatch):
     maps = {
         "https://x.test/sitemap_index.xml": '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
