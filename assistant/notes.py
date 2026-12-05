@@ -204,7 +204,9 @@ def export_galaxy(notes_dir=NOTES_DIR):
 
 
 # ---------------------------------------------------------------- public graph for the orb
-MAX_GRAPH_NODES = 600
+# Enough for every note on a normal install. If there are more, the owner's own notes (uploads,
+# manual) are kept and the extra website pages are left out, so a new upload always gets a dot.
+MAX_GRAPH_NODES = 2000
 _graph_cache = {"key": None, "graph": None}
 
 
@@ -217,7 +219,9 @@ def public_graph():
     key = (stamp["n"], stamp["t"], db.one("SELECT COUNT(*) n FROM page_links")["n"], tuple(db.site_urls()))
     if _graph_cache["key"] == key:
         return _graph_cache["graph"]
-    rows = db.query("SELECT id, source, source_ref, title, body FROM notes ORDER BY id LIMIT ?", (MAX_GRAPH_NODES,))
+    rows = db.query("SELECT id, source, source_ref, title, body FROM notes "
+                    "ORDER BY CASE WHEN source = 'page' THEN 1 ELSE 0 END, id LIMIT ?", (MAX_GRAPH_NODES,))
+    rows.sort(key=lambda r: r["id"])
     by_url = {}
     for r in rows:
         if r["source"] == "page":
