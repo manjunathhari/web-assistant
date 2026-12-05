@@ -13,7 +13,13 @@
    recognition (e.g. Firefox), a small text box is shown instead.
    Where the orb sits: add data-position="bottom-center" (or "bottom-left"; the default is
    bottom-right) to the script tag, e.g. to keep it clear of a chat or WhatsApp button.
-   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones). */
+   Orb size: data-size="140" (pixels, 60 to 220; the default is 120, 100 on small phones).
+   In the page instead of floating: add data-mount="#some-id" (any CSS selector) and the orb sits inside
+   that element, centred, as part of the page. Nothing opens by itself there: a tap on the orb opens the
+   full-page view at once (the galaxy and the message board), she greets and listens, and closing it puts
+   the orb back in the page. If nothing on the page matches, the orb floats as usual. No element above it
+   may use a CSS transform, filter or its own stacking order, or the full-page view is cut to that element
+   or sits under the page. */
 (function () {
   // How long to wait after the visitor pauses before sending what they said (ms).
   var FINISH_MS = 800;
@@ -41,6 +47,9 @@
     POS === "bottom-center" || POS === "center" ? "left:50%;transform:translateX(-50%);" :
     POS === "bottom-left" ? "left:24px;" : "right:24px;");
   var HOST_FULL = "position:fixed;inset:0;z-index:2147483000;";
+  // In the page (data-mount): a normal block inside the named element, not pinned to the screen.
+  var MOUNT = (script && script.getAttribute("data-mount")) || "", INPAGE = false, mountEl = null, mountMinH = "";
+  var HOST_IN_PAGE = "position:relative;display:block;width:100%;pointer-events:none;";
   host.style.cssText = HOST_SMALL;
   // Orb size in pixels: 120 by default (100 on small phones); data-size="140" on the script tag changes it.
   var ORB = parseInt(script && script.getAttribute("data-size"), 10);
@@ -75,6 +84,8 @@ animation:fadein .45s ease-out}\
 .full .stage{display:block}\
 .full .orb{display:none}\
 .center .orb{margin:0 auto}.center .panel{margin-left:auto;margin-right:auto}\
+.inpage:not(.full){display:flex;flex-direction:column;align-items:center}\
+.inpage:not(.full) .panel{display:none}\
 @keyframes fadein{from{opacity:0;transform:scale(.96)}}\
 .tip{position:absolute;pointer-events:none;transform:translate(-50%,14px);color:#e0f2fe;font-size:13px;\
 background:rgba(2,6,23,.75);border:1px solid rgba(125,211,252,.35);padding:3px 8px;border-radius:8px;white-space:nowrap;display:none}\
@@ -164,7 +175,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   micBtn.style.display = SR ? "inline-block" : "none";
 
   /* ------------------------------------------------------------ the galaxy of the site */
-  var G = { nodes: [], links: [], byId: {}, adj: {} };
+  // byId and adj are keyed by ids the server sends: plain maps with no inherited names ("__proto__", "constructor")
+  var G = { nodes: [], links: [], byId: Object.create(null), adj: Object.create(null) };
   // One colour per website, from most pages to fewest (the server sends them in that order):
   // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
   var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
@@ -332,7 +344,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       for (var i = 0; i < 36; i++) nodes.push({ id: -1 - i, label: "", group: "website" });
       links = [];
     }
-    G = { nodes: [], links: [], byId: {}, adj: {} };
+    G = { nodes: [], links: [], byId: Object.create(null), adj: Object.create(null) };
     var sites = ((data && data.sites) || []).slice();
     nodes.forEach(function (n) { if (n.site && sites.indexOf(n.site) < 0) sites.push(n.site); });
     nodes.forEach(function (n) {
@@ -1245,8 +1257,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   /* When recognition hears nothing, measure the microphone directly for two seconds. This tells
      a silent microphone apart from a speech service problem, and which device each one uses
-     (Chrome's speech recognition uses the computer's default microphone). Device names and a
-     loudness number only; no audio is kept or sent. */
+     (Chrome's speech recognition uses the computer's default microphone). A loudness number and
+     whether the site's microphone is the default one; no audio and no device name is kept or sent. */
   function micCheck() {
     var md = navigator.mediaDevices;
     if (!md || !md.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) return;
@@ -1266,7 +1278,10 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         try { ctx.close(); } catch (e) {}
         md.enumerateDevices().then(function (ds) {
           var def = ds.filter(function (d) { return d.kind === "audioinput" && d.deviceId === "default"; })[0];
-          note("mic-check level=" + peak.toFixed(3) + " site-mic=" + label.slice(0, 60) + " default-mic=" + (def ? def.label.slice(0, 60) : "?"));
+          // not the devices' names (they can carry a person's name), only whether the two are the same one
+          var bare = function (l) { return String(l || "").replace(/^[^-]{1,20} - /, ""); };   // "Default - Mic" -> "Mic"
+          var same = def ? (bare(def.label) === bare(label) ? "yes" : "no") : "?";
+          note("mic-check level=" + peak.toFixed(3) + " site-mic-is-default=" + same);
           if (peak > 0.02) setState(state, "Your microphone works, but Chrome's speech service isn't getting it. Make this mic the default in your computer's sound settings, then reload.");
           else setState(state, "Your microphone is sending silence. Check it isn't muted, and pick the right one in your computer's sound settings.");
         }).catch(function () {});
@@ -1401,11 +1416,26 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   var attached = false, afterAttach = [];
   function whenAttached(f) { if (attached) f(); else afterAttach.push(f); }
+  // Her name and greeting come from the server. In the page a tap can land before they do: the full-page view opens
+  // at once, and her message box (and her spoken greeting) wait for them, so she never opens as "Assistant".
+  var cfgSettled = false, afterConfig = [];
+  function whenConfig(f) { if (cfgSettled) f(); else afterConfig.push(f); }
+  function configSettled() { if (cfgSettled) return; cfgSettled = true; while (afterConfig.length) afterConfig.shift()(); }
+
+  // In the page the host leaves the page's flow for the full-page view: hold its place so the page does not move.
+  var held = false;
+  function holdPlace() {
+    if (!INPAGE || !mountEl || held) return;
+    held = true;
+    mountMinH = mountEl.style.minHeight;
+    mountEl.style.minHeight = mountEl.offsetHeight + "px";
+  }
 
   var savedOverflow = "";
   function goFull() {
     if (full) return;
     full = true;
+    holdPlace();
     host.style.cssText = HOST_FULL;
     wrap.classList.add("full");
     savedOverflow = document.documentElement.style.overflow;
@@ -1418,6 +1448,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     if (!full) return;
     full = false;
     host.style.cssText = HOST_SMALL;
+    if (held) { held = false; mountEl.style.minHeight = mountMinH; }
     wrap.classList.remove("full");
     document.documentElement.style.overflow = savedOverflow;
     tip.style.display = "none";
@@ -1435,6 +1466,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   function store(k, v) { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } }
 
   function openQuiet() {
+    if (INPAGE) return;   // in the page nothing opens by itself: the visitor taps the orb
     if (open || !AUTO_OPEN || store("wa-closed") === "1") return;
     open = true; waiting = true;
     note("open-quiet");
@@ -1503,6 +1535,12 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
 
   $(".orb").addEventListener("click", function () {
     unlockAudio();
+    if (INPAGE) {   // in the page: a tap opens the full-page view at once, and she greets and listens
+      holdPlace();   // while the orb and its label are still as the page shows them
+      goFull();
+      if (!open) whenConfig(function () { if (full && !open) openPanel(); });   // not if they closed it meanwhile
+      return;
+    }
     if (waiting) activate(); else if (open) closePanel(); else openPanel();
   });
   // A tap anywhere on the message box works like the orb: it wakes Emma the first time,
@@ -1537,14 +1575,29 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   });
 
   fetch(API + "/api/config").then(function (r) { return r.json(); })
-    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; whenAttached(openQuiet); }).catch(function () { note("config-error-blocked"); });
+    .then(function (c) { cfgLoaded = true; for (var k in c) if (c[k]) cfg[k] = c[k]; configSettled(); whenAttached(openQuiet); })
+    .catch(function () { note("config-error-blocked"); configSettled(); });
+  setTimeout(configSettled, 2500);   // a server that never answers must not keep her message box shut
   setGraph(null);
   fetch(API + "/api/graph").then(function (r) { return r.json(); })
     .then(function (g) { if (g && g.nodes && g.nodes.length) setGraph(g); }).catch(function () {});
 
-  (document.body ? Promise.resolve() : new Promise(function (r) { document.addEventListener("DOMContentLoaded", r); }))
+  // with data-mount, wait for the whole page: the script tag may sit above the element it names
+  (document.body && !(MOUNT && document.readyState === "loading") ? Promise.resolve() : new Promise(function (r) { document.addEventListener("DOMContentLoaded", r); }))
     .then(function () {
-      document.body.appendChild(host);
+      var target = null;
+      if (MOUNT) { try { target = document.querySelector(MOUNT); } catch (e) {} }
+      if (target) {   // sit in the page: goFull()/leaveFull() switch between HOST_FULL and this
+        INPAGE = true; mountEl = target;
+        HOST_SMALL = HOST_IN_PAGE;
+        host.style.cssText = HOST_SMALL;
+        wrap.classList.add("center", "inpage");
+        $(".l1").textContent = "Ask me anything \u2193";
+        target.appendChild(host);
+      } else {
+        if (MOUNT) note("mount-not-found");
+        document.body.appendChild(host);
+      }
       attached = true; while (afterAttach.length) afterAttach.shift()();
       mini.resize(); big.resize();
       if (!running) { running = true; requestAnimationFrame(frame); }
