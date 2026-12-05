@@ -71,7 +71,7 @@ To put the orb **in the page** instead of floating in a corner, name the element
 <script src="https://YOUR-ASSISTANT-SERVER/widget.js" data-mount="#assistant" defer></script>
 ```
 
-The orb sits centred in that element with its panel opening under it. A question still opens the full-page view; closing it puts the orb back. If nothing on the page matches, the orb floats as usual. Nothing above that element may use a CSS `transform` or `filter`, or the full-page view is cut to it. Other options on the script tag: `data-position` (`bottom-center`, `bottom-left`), `data-size` (60 to 220), `data-label="off"`, `data-filler="off"`, `data-autoopen="off"`.
+The orb sits centred in that element. Nothing opens by itself there: a tap on the orb opens the full-page view at once (the galaxy and the message board), she greets and listens, and closing it puts the orb back in the page. If nothing on the page matches, the orb floats as usual. Nothing above that element may use a CSS `transform`, `filter` or its own stacking order, or the full-page view is cut to it or sits under the page. Other options on the script tag: `data-position` (`bottom-center`, `bottom-left`), `data-size` (60 to 220), `data-label="off"`, `data-filler="off"`, `data-autoopen="off"`.
 
 The website must use https for the microphone to work. Speech uses the visitor's browser (Chrome, Edge, Safari); browsers without speech recognition get a small text box instead.
 
