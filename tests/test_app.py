@@ -318,3 +318,44 @@ def test_stock_opener_is_dropped_but_a_name_is_kept():
     assert brain.trim_opener("Of course.") == "Of course."
     assert brain.trim_opener("Yes, it is.") == "Yes, it is."
     assert "Of course" in brain.RULES
+
+
+def test_appointment_phone_card(client, monkeypatch):
+    """A visitor who asks for an appointment gets the Appointment Phone Card: Call and WhatsApp links."""
+    db.set_settings({"anthropic_api_key": "k"})
+    seen = {}
+
+    def fake(s, system, hist, user):
+        seen["system"] = system
+        if "book" in user.lower():
+            return {"intent": "appointment", "answer": "You can call or WhatsApp us to book.", "sources": [3]}
+        return {"intent": "not_covered", "answer": "I don't have that information.", "sources": []}
+    monkeypatch.setitem(brain.PROVIDERS, "anthropic", fake)
+
+    r = client.post("/api/ask", json={"question": "Can I book a consultation?"}).json()
+    assert '"appointment"' in seen["system"]
+    assert r["intent"] == "appointment" and r["sources"] == []
+    assert r["appointment_card"]["phone"] == "+91 8884200030"
+    assert r["appointment_card"]["tel"] == "tel:+918884200030"
+    assert r["appointment_card"]["whatsapp"].startswith("https://wa.me/918884200030?text=")
+    assert "Would you like" not in r["answer"]   # no extra offer tacked on
+
+    # the AI filed it as "not covered", but the visitor plainly asked: the card still shows
+    r = client.post("/api/ask", json={"question": "I need an appoitment"}).json()
+    assert r["intent"] == "appointment" and "appointment_card" in r
+    # other unknowns keep the old behaviour
+    r = client.post("/api/ask", json={"question": "Do you sell car insurance?"}).json()
+    assert r["intent"] == "not_covered" and "appointment_card" not in r
+
+    # the owner's own numbers, WhatsApp on a different line
+    login(client)
+    assert client.post("/admin/api/settings", json={"appointment_phone": "+91 80 1234 5678",
+                                                     "appointment_whatsapp": "+91 99000 11122"}, headers=H).status_code == 200
+    c = client.post("/api/ask", json={"question": "book an appointment"}).json()["appointment_card"]
+    assert c["tel"] == "tel:+918012345678" and c["whatsapp"].startswith("https://wa.me/919900011122?")
+
+    # no number: no card, and the AI is not told about it
+    db.set_settings({"appointment_phone": ""})
+    r = client.post("/api/ask", json={"question": "book an appointment"}).json()
+    assert r["intent"] == "not_covered" and "appointment_card" not in r
+    assert '"appointment"' not in seen["system"]

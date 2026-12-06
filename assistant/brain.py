@@ -37,7 +37,7 @@ don't have that information. Don't make anything up. The website will then offer
 - If the visitor asks for personal advice about their own situation (for example their own health, \
 diagnosis, treatment, prices for their case), give only the general information from the notes and set \
 intent to "not_covered" so they are offered an appointment.
-- Greetings, thanks and questions about you are "small_talk".
+{appointment_rule}- Greetings, thanks and questions about you are "small_talk".
 - Your spoken greeting already asked the visitor how to address them. If they tell you their name, \
 thank them by that name and ask how you can help (small_talk), or answer their question if they asked \
 one too. Use their name now and then later, not in every answer. Never ask for it again.
@@ -49,7 +49,7 @@ Put the note ids you used in "sources" (empty unless intent is "answer")."""
 ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
-        "intent": {"type": "string", "enum": ["answer", "small_talk", "not_covered"]},
+        "intent": {"type": "string", "enum": ["answer", "small_talk", "not_covered", "appointment"]},
         "answer": {"type": "string"},
         "sources": {"type": "array", "items": {"type": "integer"}},
     },
@@ -58,8 +58,29 @@ ANSWER_SCHEMA = {
 }
 
 
+INTENTS = ("answer", "small_talk", "not_covered", "appointment")
+
+# The Appointment Phone Card: when a visitor asks to book, Emma points to the card with the Call and
+# WhatsApp buttons. She doesn't read the digits aloud; the card shows them.
+APPOINTMENT_RULE = """- If the visitor asks to book, make, fix or schedule an appointment or consultation, or asks for \
+the phone or WhatsApp number to book, set intent to "appointment" and say in one or two short sentences \
+that they can call or WhatsApp us to book, using the buttons shown below. Don't read out the number.
+"""
+
+
 class BrainError(Exception):
     """A problem the owner must fix (missing key, bad model). The visitor gets a polite message."""
+
+
+def phone_digits(number):
+    """+91 88842 00030 -> 918884200030 (what tel: and wa.me links need). Empty if it isn't a phone number."""
+    d = re.sub(r"\D", "", str(number or ""))
+    return d if 7 <= len(d) <= 15 else ""
+
+
+# A visitor asking for an appointment, for when the AI files it as small talk or "not covered".
+APPOINTMENT_ASK = re.compile(r"\bappo\w{0,4}ments?\b|\bbook(?:ing)?\b.{0,30}\b(?:consult\w*|visit|slot|doctor)\b"
+                             r"|\bconsultation\b", re.I)
 
 
 def words(text):
@@ -138,7 +159,8 @@ def ask(question, history=None):
     hist = clean_history(history)
     if not found and hist:
         found = find_notes(" ".join(q for q, _ in hist) + " " + question)   # follow-up questions
-    system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant")
+    system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant",
+                          appointment_rule=APPOINTMENT_RULE if phone_digits(s.get("appointment_phone")) else "")
     extra = (s.get("assistant_instructions") or "").strip()
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
@@ -154,7 +176,7 @@ def ask(question, history=None):
         raise BrainError(redact(e, [s[k] for k in db.SECRET_SETTINGS]))
 
     intent = parsed.get("intent")
-    if intent not in ("answer", "small_talk", "not_covered"):
+    if intent not in INTENTS:
         intent = "not_covered"
     ids = {n["id"] for n in found}
     sources = [i for i in parsed.get("sources", []) if isinstance(i, int) and i in ids]

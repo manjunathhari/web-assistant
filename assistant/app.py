@@ -161,6 +161,14 @@ def rate_limited(ip, hits=_ask_hits, per_minute=ASK_PER_MINUTE):
         return False
 
 
+def appointment_card(s):
+    """The Appointment Phone Card: the number as the owner wrote it, plus Call and WhatsApp links."""
+    phone = brain.phone_digits(s.get("appointment_phone"))
+    wa = brain.phone_digits(s.get("appointment_whatsapp")) or phone
+    return {"phone": str(s.get("appointment_phone", "")).strip(), "tel": "tel:+" + phone,
+            "whatsapp": "https://wa.me/" + wa + "?text=" + urllib.parse.quote("Hello, I would like to book an appointment.")}
+
+
 def answer_question(body):
     question = str((body or {}).get("question", "")).strip()[:1000]
     if not question:
@@ -172,6 +180,14 @@ def answer_question(body):
         print(f"[assistant] setup problem: {e}")
         result = {"answer": "Sorry, I can't answer right now. " + s["appointment_text"],
                   "intent": "not_covered", "sources": [], "setup_error": str(e)}
+    phone = brain.phone_digits(s.get("appointment_phone"))
+    if result["intent"] in ("not_covered", "small_talk") and phone and brain.APPOINTMENT_ASK.search(question):
+        result["intent"] = "appointment"   # the visitor asked for one, so show the card
+    if result["intent"] == "appointment" and not phone:
+        result["intent"] = "not_covered"   # no number set: offer the booking link instead
+    if result["intent"] == "appointment":
+        result["sources"] = []
+        result["appointment_card"] = appointment_card(s)
     if result["intent"] == "not_covered":
         result["appointment_text"] = s["appointment_text"]
         result["appointment_url"] = s["appointment_url"]
