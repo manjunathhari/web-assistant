@@ -162,11 +162,16 @@ def rate_limited(ip, hits=_ask_hits, per_minute=ASK_PER_MINUTE):
 
 
 def appointment_card(s):
-    """The Appointment Phone Card: the number as the owner wrote it, plus Call and WhatsApp links."""
+    """The Appointment Phone Card (the number as the owner wrote it, plus Call and WhatsApp links)
+    and the Book Online Card (the owner's booking sites). Either part is left out when not set."""
+    card = {"online": brain.book_links(s)}
     phone = brain.phone_digits(s.get("appointment_phone"))
-    wa = brain.phone_digits(s.get("appointment_whatsapp")) or phone
-    return {"phone": str(s.get("appointment_phone", "")).strip(), "tel": "tel:+" + phone,
-            "whatsapp": "https://wa.me/" + wa + "?text=" + urllib.parse.quote("Hello, I would like to book an appointment.")}
+    if phone:
+        wa = brain.phone_digits(s.get("appointment_whatsapp")) or phone
+        card.update({"phone": str(s.get("appointment_phone", "")).strip(), "tel": "tel:+" + phone,
+                     "whatsapp": "https://wa.me/" + wa + "?text="
+                                 + urllib.parse.quote("Hello, I would like to book an appointment.")})
+    return card
 
 
 def answer_question(body):
@@ -180,11 +185,11 @@ def answer_question(body):
         print(f"[assistant] setup problem: {e}")
         result = {"answer": "Sorry, I can't answer right now. " + s["appointment_text"],
                   "intent": "not_covered", "sources": [], "setup_error": str(e)}
-    phone = brain.phone_digits(s.get("appointment_phone"))
+    phone = brain.can_book(s)
     if result["intent"] in ("not_covered", "small_talk") and phone and brain.APPOINTMENT_ASK.search(question):
         result["intent"] = "appointment"   # the visitor asked for one, so show the card
     if result["intent"] == "appointment" and not phone:
-        result["intent"] = "not_covered"   # no number set: offer the booking link instead
+        result["intent"] = "not_covered"   # no number or booking site set: offer the booking link instead
     if result["intent"] == "appointment":
         result["sources"] = []
         result["appointment_card"] = appointment_card(s)

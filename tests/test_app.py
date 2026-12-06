@@ -339,6 +339,9 @@ def test_appointment_phone_card(client, monkeypatch):
     assert r["appointment_card"]["tel"] == "tel:+918884200030"
     assert r["appointment_card"]["whatsapp"].startswith("https://wa.me/918884200030?text=")
     assert "Would you like" not in r["answer"]   # no extra offer tacked on
+    # the Book Online Card comes with it: button text only, full links behind them
+    assert [l["label"] for l in r["appointment_card"]["online"]] == ["Practo Link for Appointment", "Manipal Whitefield Appointment"]
+    assert r["appointment_card"]["online"][0]["url"] == "https://www.practo.com/bangalore/doctor/manjunath-haridas-gastrointestinal-surgeon"
 
     # the AI filed it as "not covered", but the visitor plainly asked: the card still shows
     r = client.post("/api/ask", json={"question": "I need an appoitment"}).json()
@@ -358,8 +361,16 @@ def test_appointment_phone_card(client, monkeypatch):
     c = client.post("/api/ask", json={"question": "book an appointment"}).json()["appointment_card"]
     assert c["tel"] == "tel:+918012345678" and c["whatsapp"].startswith("https://wa.me/919900011122?")
 
-    # no number: no card, and the AI is not told about it
+    # no number: only the Book Online Card
     db.set_settings({"appointment_phone": ""})
+    c = client.post("/api/ask", json={"question": "book an appointment"}).json()["appointment_card"]
+    assert "tel" not in c and len(c["online"]) == 2
+    # bad lines are skipped (not https, no button text)
+    db.set_settings({"book_online_links": "Clinic | https://clinic.example/book\nnot a link\nEvil | javascript:alert(1)\n | https://x.example"})
+    c = client.post("/api/ask", json={"question": "book an appointment"}).json()["appointment_card"]
+    assert c["online"] == [{"label": "Clinic", "url": "https://clinic.example/book"}]
+    # nothing to offer: no card, and the AI is not told about it
+    db.set_settings({"book_online_links": ""})
     r = client.post("/api/ask", json={"question": "book an appointment"}).json()
     assert r["intent"] == "not_covered" and "appointment_card" not in r
     assert '"appointment"' not in seen["system"]

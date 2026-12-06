@@ -64,7 +64,7 @@ INTENTS = ("answer", "small_talk", "not_covered", "appointment")
 # WhatsApp buttons. She doesn't read the digits aloud; the card shows them.
 APPOINTMENT_RULE = """- Only if the visitor asks to book, make, fix or schedule an appointment or consultation (for \
 example "I need to book an appointment"), or asks for the phone or WhatsApp number to book, set intent to "appointment" and say in one or two short sentences \
-that they can call or WhatsApp us to book, using the buttons shown below. Don't read out the number.
+that they can book using the options shown below. Don't read out phone numbers or web links.
 """
 
 
@@ -76,6 +76,22 @@ def phone_digits(number):
     """+91 88842 00030 -> 918884200030 (what tel: and wa.me links need). Empty if it isn't a phone number."""
     d = re.sub(r"\D", "", str(number or ""))
     return d if 7 <= len(d) <= 15 else ""
+
+
+def book_links(s):
+    """The Book Online Card's buttons from the owner's lines "Button text | https://link" (up to 4)."""
+    out = []
+    for line in str(s.get("book_online_links") or "").splitlines():
+        label, _, url = line.rpartition("|")
+        label, url = label.strip(), url.strip()
+        if re.match(r"^https://[^\s<>\"']+$", url) and label:
+            out.append({"label": label[:60], "url": url})
+    return out[:4]
+
+
+def can_book(s):
+    """True when there is a phone number or an online booking link to offer."""
+    return bool(phone_digits(s.get("appointment_phone")) or book_links(s))
 
 
 # A visitor plainly asking to book an appointment ("I need to book an appointment", "appoitment pls"),
@@ -166,7 +182,7 @@ def ask(question, history=None):
     if not found and hist:
         found = find_notes(" ".join(q for q, _ in hist) + " " + question)   # follow-up questions
     system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant",
-                          appointment_rule=APPOINTMENT_RULE if phone_digits(s.get("appointment_phone")) else "")
+                          appointment_rule=APPOINTMENT_RULE if can_book(s) else "")
     extra = (s.get("assistant_instructions") or "").strip()
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "

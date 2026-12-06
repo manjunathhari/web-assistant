@@ -157,6 +157,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <div><label for="appointment_phone">Appointment Phone Card: phone number</label><input id="appointment_phone" placeholder="+91 8884200030" data-s></div>
       <div><label for="appointment_whatsapp">WhatsApp number (blank = same number)</label><input id="appointment_whatsapp" placeholder="+91 8884200030" data-s></div>
     </div><p class="muted">When a visitor asks for an appointment, the chat shows a card with this number and Call and WhatsApp buttons. Include the country code. Leave the phone blank to turn the card off.</p>
+    <label for="book_online_links">Book Online Card: one booking site per line, as <code>Button text | https://link</code> (up to 4; blank turns it off)</label>
+    <textarea id="book_online_links" style="min-height:70px;font-size:13px" spellcheck="false" data-s></textarea>
     <div class="row" style="margin-top:10px">
       <div><label for="voice_engine">Voice</label><select id="voice_engine" data-s>
         <option value="kokoro">Kokoro on the server (same voice on every device)</option>
