@@ -119,6 +119,10 @@ DEFAULT_SETTINGS = {
     # Appointment Phone Card: shown when a visitor asks for an appointment (Call and WhatsApp buttons)
     "appointment_phone": "+91 8884200030",
     "appointment_whatsapp": "",       # blank = same number as appointment_phone
+    # Book Online Card: one booking site per line, "Button text | https://link" (shown with the phone card)
+    "book_online_links": ("Practo Link for Appointment | https://www.practo.com/bangalore/doctor/manjunath-haridas-gastrointestinal-surgeon\n"
+                          "Manipal Whitefield Appointment | https://www.manipalhospitals.com/whitefield/doctors/"
+                          "dr-manjunath-haridas-consultant-general-laparoscopic-and-minimal-access-surgery/"),
     "allowed_origins": "",            # comma separated; empty = same as site_url
     # Voice: Kokoro on the server (same voice on every device) or the browser's own voice
     "voice_engine": "kokoro",         # kokoro | browser
