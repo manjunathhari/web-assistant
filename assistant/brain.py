@@ -62,8 +62,8 @@ INTENTS = ("answer", "small_talk", "not_covered", "appointment")
 
 # The Appointment Phone Card: when a visitor asks to book, Emma points to the card with the Call and
 # WhatsApp buttons. She doesn't read the digits aloud; the card shows them.
-APPOINTMENT_RULE = """- If the visitor asks to book, make, fix or schedule an appointment or consultation, or asks for \
-the phone or WhatsApp number to book, set intent to "appointment" and say in one or two short sentences \
+APPOINTMENT_RULE = """- Only if the visitor asks to book, make, fix or schedule an appointment or consultation (for \
+example "I need to book an appointment"), or asks for the phone or WhatsApp number to book, set intent to "appointment" and say in one or two short sentences \
 that they can call or WhatsApp us to book, using the buttons shown below. Don't read out the number.
 """
 
@@ -78,9 +78,15 @@ def phone_digits(number):
     return d if 7 <= len(d) <= 15 else ""
 
 
-# A visitor asking for an appointment, for when the AI files it as small talk or "not covered".
-APPOINTMENT_ASK = re.compile(r"\bappo\w{0,4}ments?\b|\bbook(?:ing)?\b.{0,30}\b(?:consult\w*|visit|slot|doctor)\b"
-                             r"|\bconsultation\b", re.I)
+# A visitor plainly asking to book an appointment ("I need to book an appointment", "appoitment pls"),
+# for when the AI files it as small talk or "not covered". Only a request to book shows the card, not a
+# question that merely mentions one ("do I need an appointment for a scan?"). Manj, 2026-12-06.
+_APPT = r"appo\w{0,4}ments?"
+APPOINTMENT_ASK = re.compile(
+    r"\b(?:book|booking|schedule|fix|make|take|get)\b.{0,30}\b" + _APPT + r"\b"
+    r"|(?<!do )(?<!should )(?<!will )\b(?:i|we)(?:'d| would)? (?:need|want|like)\b.{0,20}\b" + _APPT + r"\b"
+    r"|^\W*(?:an? )?" + _APPT + r"(?: (?:please|pls|plz))?\W*$"
+    r"|\bbook(?:ing)?\b.{0,20}\b(?:a |an )?(?:consultation|visit|slot)\b", re.I)
 
 
 def words(text):
