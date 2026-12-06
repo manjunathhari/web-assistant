@@ -343,6 +343,10 @@ def test_appointment_phone_card(client, monkeypatch):
     # the AI filed it as "not covered", but the visitor plainly asked: the card still shows
     r = client.post("/api/ask", json={"question": "I need an appoitment"}).json()
     assert r["intent"] == "appointment" and "appointment_card" in r
+    # a question that only mentions an appointment is not a request to book one
+    for q in ("Do I need an appointment for a scan?", "What is the consultation fee?"):
+        r = client.post("/api/ask", json={"question": q}).json()
+        assert r["intent"] == "not_covered" and "appointment_card" not in r, q
     # other unknowns keep the old behaviour
     r = client.post("/api/ask", json={"question": "Do you sell car insurance?"}).json()
     assert r["intent"] == "not_covered" and "appointment_card" not in r
