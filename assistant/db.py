@@ -116,6 +116,9 @@ DEFAULT_SETTINGS = {
     "persona_version": "",            # which name/greeting switch has run ("1" Aria, "2" Emma)
     "appointment_text": "Would you like to schedule an appointment to discuss this further?",
     "appointment_url": "",
+    # Appointment Phone Card: shown when a visitor asks for an appointment (Call and WhatsApp buttons)
+    "appointment_phone": "+91 8884200030",
+    "appointment_whatsapp": "",       # blank = same number as appointment_phone
     "allowed_origins": "",            # comma separated; empty = same as site_url
     # Voice: Kokoro on the server (same voice on every device) or the browser's own voice
     "voice_engine": "kokoro",         # kokoro | browser

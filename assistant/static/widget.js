@@ -130,6 +130,16 @@ color:#f1f5f9;font-size:20px;cursor:pointer;line-height:1;padding:0}\
 .chip{border:1px solid rgba(125,211,252,.45);background:rgba(14,165,233,.12);color:#bae6fd;border-radius:999px;\
 padding:3px 9px;font-size:12px;cursor:pointer}\
 .status{font-size:12px;color:#cbd5e1;min-height:18px;margin-top:8px}\
+.appt{margin-top:8px;padding:10px 12px;border-radius:14px;background:rgba(2,6,23,.55);border:1px solid rgba(74,222,128,.45);white-space:normal}\
+.appt-t{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#bbf7d0;font-weight:600}\
+.appt-n{font-size:20px;font-weight:700;color:#fff;margin:2px 0 1px;letter-spacing:.02em}\
+.appt-s{font-size:13px;color:#cbd5e1}\
+.appt-b{display:flex;gap:8px;margin-top:9px;flex-wrap:wrap}\
+.appt-b a{flex:1 1 110px;display:flex;align-items:center;justify-content:center;gap:6px;padding:9px 12px;border-radius:999px;\
+font-weight:700;font-size:15px;text-decoration:none;text-shadow:none;min-height:24px}\
+.appt-b svg{width:18px;height:18px;flex:none}\
+.appt-call{background:#2563eb;color:#fff}.appt-wa{background:#25d366;color:#05230f}\
+.appt-b a:hover{filter:brightness(1.08)}.appt-b a:focus-visible{outline:2px solid #fff;outline-offset:2px}\
 .book{display:inline-block;margin-top:6px;background:#22c55e;color:#04210f;font-weight:600;padding:7px 12px;\
 border-radius:999px;text-decoration:none}\
 form{display:flex;gap:6px;margin-top:6px}\
@@ -924,7 +934,28 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     statusEl.textContent = msg || "";
   }
 
-  function add(cls, text, bookUrl, chips) {
+  /* The Appointment Phone Card: the clinic's number with Call (opens the phone dialer) and WhatsApp buttons. */
+  var ICON_CALL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg>';
+  var ICON_WA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1 2.7c.1.2 1.8 2.8 4.4 3.9 1.6.7 2.3.8 3.1.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.6-.3z"/></svg>';
+  function apptCard(c) {
+    if (!c || !/^tel:\+\d{7,15}$/.test(c.tel || "") || !/^https:\/\/wa\.me\/\d{7,15}(\?|$)/.test(c.whatsapp || "")) return null;
+    var box = document.createElement("div"); box.className = "appt";
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", "Appointment Phone Card");
+    var t = document.createElement("div"); t.className = "appt-t"; t.textContent = "Book an appointment";
+    var n = document.createElement("div"); n.className = "appt-n"; n.textContent = c.phone || c.tel.slice(4);
+    var sub = document.createElement("div"); sub.className = "appt-s"; sub.textContent = "Call us, or send a WhatsApp message.";
+    var b = document.createElement("div"); b.className = "appt-b";
+    var call = document.createElement("a"); call.className = "appt-call"; call.href = c.tel;
+    call.innerHTML = ICON_CALL; call.appendChild(document.createTextNode("Call"));
+    var wa = document.createElement("a"); wa.className = "appt-wa"; wa.href = c.whatsapp; wa.target = "_blank"; wa.rel = "noopener";
+    wa.innerHTML = ICON_WA; wa.appendChild(document.createTextNode("WhatsApp"));
+    [call, wa].forEach(function (a) { a.addEventListener("click", function (e) { e.stopPropagation(); note("appt:" + a.className.slice(5)); }); });
+    b.appendChild(call); b.appendChild(wa);
+    box.appendChild(t); box.appendChild(n); box.appendChild(sub); box.appendChild(b);
+    return box;
+  }
+
+  function add(cls, text, bookUrl, chips, card) {
     var d = document.createElement("div");
     d.className = "m " + cls;
     d.textContent = text;
@@ -944,6 +975,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       });
       d.appendChild(box);
     }
+    var appt = apptCard(card);
+    if (appt) d.appendChild(appt);
     log.appendChild(d);
     log.scrollTop = log.scrollHeight;
   }
@@ -1399,9 +1432,10 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         // fly to the top one, light it and its neighbours, open its card; 4 or more: light the cluster
         var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
         if (src.length) proveAnswer(src);
-        else if (res.ok && j.intent === "not_covered") { big.reset(); hideInfo(); }
+        else if (res.ok && (j.intent === "not_covered" || j.intent === "appointment")) { big.reset(); hideInfo(); }
         var named = src.filter(function (id) { return G.byId[id].label; });
-        add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null);
+        add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null,
+            res.ok && j.intent === "appointment" ? j.appointment_card : null);
         if (res.ok) history.push({ q: text, a: answer });
         speak(answer, function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
       })
