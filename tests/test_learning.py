@@ -2,6 +2,8 @@
 import json
 import re
 
+import pytest
+
 from fastapi.testclient import TestClient  # noqa: F401  (client fixture comes from test_app)
 
 from assistant import brain, db, notes, questions, topics
@@ -200,8 +202,12 @@ class ConceptModel:
 
 
 def meaning_on(monkeypatch):
+    """Meaning search with the stand-in model, so it runs where fastembed isn't installed
+    (the Windows build). It still needs numpy."""
+    pytest.importorskip("numpy")
     from assistant import vectors
     monkeypatch.setenv("MEANING_SEARCH", "on")
+    monkeypatch.setattr(vectors, "enabled", lambda: True)
     monkeypatch.setattr(vectors, "model", lambda: ConceptModel())
     monkeypatch.setattr(vectors, "_matrix", {"key": None, "ids": None, "m": None})
     return vectors
