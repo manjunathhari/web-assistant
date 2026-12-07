@@ -1,0 +1,3 @@
+# Meaning search (assistant/vectors.py): a small local embedding model run on the CPU.
+# Installed in the Docker image only; without it the assistant finds notes by their words alone.
+fastembed>=0.7

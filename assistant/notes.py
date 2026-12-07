@@ -292,3 +292,24 @@ def public_graph():
     }
     _graph_cache.update(key=key, graph=graph)
     return graph
+
+
+def adjacency():
+    """Which notes each note is joined to: the same lines the galaxy draws, so the path Emma
+    follows to an answer is the path visitors see light up."""
+    adj = {}
+    for l in public_graph()["links"]:
+        adj.setdefault(l["source"], set()).add(l["target"])
+        adj.setdefault(l["target"], set()).add(l["source"])
+    return adj
+
+
+HUB_LINKS = 8      # a note joined to more notes than this, and to HUB_SHARE of all notes, is a hub
+HUB_SHARE = 0.2
+
+
+def hubs(adj, total):
+    """Notes like the home page that link to nearly everything: a way around the site, not a
+    topic. Emma doesn't follow links into them, and topic summaries leave them out."""
+    limit = max(HUB_LINKS, HUB_SHARE * total)
+    return {i for i, nbs in adj.items() if len(nbs) > limit}
