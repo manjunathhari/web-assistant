@@ -11,6 +11,11 @@ RUN pip install -r requirements.txt -r requirements-meaning.txt
 RUN HF_HUB_OFFLINE=0 python -c "from fastembed import TextEmbedding; \
 m = TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/app/models'); \
 v = list(m.embed(['gallbladder removal by keyhole surgery'])); assert len(v[0]) == 384; print('meaning model ready')"
+# The reranker (ms-marco-MiniLM-L-12-v2, about 120 MB), checked the same way: the page that answers must score higher.
+RUN HF_HUB_OFFLINE=0 python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; \
+r = TextCrossEncoder('Xenova/ms-marco-MiniLM-L-12-v2', cache_dir='/app/models'); \
+s = list(r.rerank('how is the gallbladder removed', ['The gallbladder is removed through small keyhole cuts.', 'Our clinic has free parking.'])); \
+assert s[0] > s[1], s; print('reranker ready')"
 COPY assistant ./assistant
 COPY build.py run_assistant.py ./
 RUN useradd --system --uid 10001 --home /app assistant \

@@ -80,7 +80,7 @@ The website must use https for the microphone to work. Speech uses the visitor's
 
 Every question takes the same five steps (`brain.find_path`), and the galaxy lights exactly that path:
 
-1. **Find**: notes that fit the question, by their words (BM25: rare words count more, titles count extra) and by meaning (a small local model, bge-small-en-v1.5 via fastembed, so "keyhole" finds "laparoscopic"). The two rankings are merged with reciprocal rank fusion. The top 3 are the starting points.
+1. **Find**: notes that fit the question, by their words (BM25: rare words count more, titles count extra) and by meaning (a small local model, bge-small-en-v1.5 via fastembed, so "keyhole" finds "laparoscopic"). The two rankings are merged with reciprocal rank fusion, then a small local cross-encoder (ms-marco-MiniLM-L-12-v2) rereads the best 15 together with the question and reorders them. The top 3 are the starting points.
 2. **Follow links**: up to 3 notes those pages link to, along the galaxy's lines (a page linked from two starting points counts even without the question's words). Hubs such as the home page are skipped. Other good fits fill the rest, up to 6 notes.
 3. **Summary**: the approved topic summary that covers the most of these notes, if there is one.
 4. **Answer**: the AI gets the notes labelled with how each was found, and answers only from them.

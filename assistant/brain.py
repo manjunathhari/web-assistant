@@ -21,6 +21,7 @@ TOP_K = 6                  # notes sent to the AI at most
 MATCHED = 3                # step 1: the best word matches, where the path starts
 LINKED = 3                 # step 2: pages those link to, one step out in the galaxy
 RRF_K = 60                 # reciprocal rank fusion constant (the usual value)
+RERANK_TOP = 15            # the best fits the reranker rereads before the starting points are picked
 TITLE_WEIGHT = 2.5         # a question word in a note's title counts like a page full of it
 BM25_K1 = 1.2              # BM25: how fast repeats of a word stop adding to the score
 BM25_B = 0.75              # BM25: how much a long page is evened out against short ones
@@ -181,7 +182,8 @@ def find_path(question, history=()):
     """The defined way Emma looks for an answer, in the order the AI is told:
 
     1. matched  the notes that best fit the question: word scores (BM25) and meaning search
-                (a small local model) merged by reciprocal rank fusion. The starting points.
+                (a small local model) merged by reciprocal rank fusion, then the best 15
+                reranked by a cross-encoder that reads each with the question. The starting points.
     2. linked   notes those pages link to, one step out along the galaxy's lines, best fit
                 first (a page linked from two or more starting points counts even if it
                 didn't fit the question by itself). Hubs like the home page are skipped.
@@ -202,6 +204,14 @@ def find_path(question, history=()):
     for i in fit:
         path["by"][i] = "words and meaning" if i in scored and i in meaning else "words" if i in scored else "meaning"
     order = sorted(fit, key=lambda i: (-fit[i], i))
+    # rerank: a small model reads the question with each of the best few notes and puts the
+    # ones that answer it best first (the rest keep their fused order behind them)
+    top = order[:RERANK_TOP]
+    top_rows = db.query(f"SELECT id, title, body FROM notes WHERE id IN ({','.join('?' * len(top))})", top)
+    scores = vectors.rerank(question, top_rows)
+    if scores:
+        order = sorted(top, key=lambda i: (-scores.get(i, float("-inf")), top.index(i))) + order[RERANK_TOP:]
+        path["reranked"] = True
     matched = order[:MATCHED]
     taken = set(matched)
     adj = notes.adjacency()

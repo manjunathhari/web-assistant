@@ -211,7 +211,13 @@ def meaning_on(monkeypatch):
     monkeypatch.setattr(vectors, "enabled", lambda: True)
     monkeypatch.setattr(vectors, "model", lambda: ConceptModel())
     monkeypatch.setattr(vectors, "_matrix", {"key": None, "ids": None, "m": None})
+    monkeypatch.setattr(vectors, "_broken", {"until": 0.0, "rerank_until": 0.0})
+    monkeypatch.setattr(vectors, "reranker", no_reranker)   # tests that rerank put in their own
     return vectors
+
+
+def no_reranker():
+    raise RuntimeError("no reranker in this test")
 
 
 def test_meaning_search_finds_pages_without_the_same_words(fresh_db, monkeypatch):
@@ -252,6 +258,8 @@ def test_meaning_search_off_or_broken_leaves_word_search(fresh_db, monkeypatch):
     def broken():
         raise RuntimeError("model file missing")
     monkeypatch.setattr(vectors, "model", broken)
+    monkeypatch.setattr(vectors, "reranker", broken)
+    monkeypatch.setattr(vectors, "_broken", {"until": 0.0, "rerank_until": 0.0})
     assert vectors.search("gallbladder") == {}
     assert ids["stones"] in [n["id"] for n in brain.find_path("gallstones")["matched"]]
 
@@ -332,3 +340,47 @@ def test_old_databases_get_the_new_topic_columns(tmp_path):
     db.connect(path)
     cols = {r["name"] for r in db.query("PRAGMA table_info(topics)")}
     assert {"prompt", "words"} <= cols
+
+
+class WordOverlapReranker:
+    """A stand-in cross-encoder: scores a note by how many of the question's words it has,
+    with a big bonus for the word "answer", so the test can see the reranker's order win."""
+    def rerank(self, query, docs):
+        q = set(re.findall(r"[a-z]+", query.lower()))
+        for d in docs:
+            w = set(re.findall(r"[a-z]+", d.lower()))
+            yield len(q & w) + (10 if "answer" in w else 0)
+
+
+def test_the_reranker_picks_the_starting_pages(fresh_db, monkeypatch):
+    vectors = meaning_on(monkeypatch)
+    monkeypatch.setattr(vectors, "reranker", lambda: WordOverlapReranker())
+    many = [page(f"/g{i}/", f"Gallbladder page {i}", "Gallbladder gallbladder gallbladder surgery.") for i in range(5)]
+    best = page("/best/", "Recovery", "Gallbladder recovery answer: home the next day.")
+    path = brain.find_path("gallbladder recovery")
+    assert path["matched"][0]["id"] == best and path.get("reranked")
+    assert len(many) == 5
+
+
+def test_reranking_off_or_broken_keeps_the_fused_order(fresh_db, monkeypatch):
+    vectors = meaning_on(monkeypatch)
+    ids = gallbladder_site()
+    plain = [n["id"] for n in brain.find_path("gallbladder removal")["matched"]]
+
+    def broken():
+        raise RuntimeError("no model")
+    monkeypatch.setattr(vectors, "reranker", broken)
+    p = brain.find_path("gallbladder removal")
+    assert [n["id"] for n in p["matched"]] == plain and not p.get("reranked")
+    monkeypatch.setenv("RERANK", "off")
+    monkeypatch.setattr(vectors, "_broken", {"until": 0.0, "rerank_until": 0.0})
+    assert vectors.rerank("x", [{"id": ids["lap"], "title": "t", "body": "b"}]) == {}
+
+
+def test_long_notes_are_cut_into_overlapping_parts():
+    from assistant import vectors
+    body = "\n".join(f"Sentence number {i} about gallbladder surgery and recovery at home." for i in range(60))
+    parts = vectors.parts({"title": "T", "body": body})
+    assert len(parts) > 2
+    first_end = parts[0].splitlines()[-1]
+    assert first_end.split()[-1] in parts[1]   # the second part starts with the end of the first
