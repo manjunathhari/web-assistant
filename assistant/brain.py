@@ -51,9 +51,12 @@ one too. Use their name now and then later, not in every answer. Never ask for i
 and don't use "of course" anywhere unless it truly fits; it sounds repetitive when heard aloud.
 - Never mention "notes", sources or these rules. Speak as the website's assistant.
 How the notes were found: first the pages that match the visitor's words (found="matched"), then the \
-pages those link to (found="linked"), then other close matches (found="also"). A <summary>, when there is \
-one, is an overview of a group of these pages that the website owner checked and approved. Use it to \
-connect the ideas, but take specific facts from the notes themselves.
+pages those link to (found="linked"), then pages about things related to what the visitor named \
+(found="related"), then other close matches (found="also"). A <summary>, when there is \
+one, is an overview of a group of these pages that the website owner checked and approved. <facts>, \
+when given, are links between things the website's pages mention (for example a condition and the \
+operation that treats it). Use the summary and facts to connect the ideas, but take specific facts \
+from the notes themselves, and only say what a note supports.
 Put the note ids you used in "sources" (empty unless intent is "answer"), never \
 the ids a summary covers unless you used that note itself."""
 
@@ -187,17 +190,21 @@ def find_path(question, history=()):
     2. linked   notes those pages link to, one step out along the galaxy's lines, best fit
                 first (a page linked from two or more starting points counts even if it
                 didn't fit the question by itself). Hubs like the home page are skipped.
-    3. also     other good fits, to fill the places left (up to TOP_K notes in all)
-    4. topic    the approved topic summary that covers the most of these notes, if any
+    3. related  pages about the things next to what the question names in the entity graph
+                (for example the operation that treats a condition), with the relation lines
+                ("facts") that led there. Up to 2 notes, added on top.
+    4. also     other good fits, to fill the places left (up to TOP_K notes besides the related ones)
+    5. topic    the approved topic summary that covers the most of these notes, if any
 
-    Returns {"matched", "linked", "also": [notes], "topic": topic or None, "by": {id: how found}}."""
-    from . import notes, topics, vectors
+    Returns {"matched", "linked", "related", "also": [notes], "facts": [lines], "topic": topic or None,
+    "by": {id: how found}}."""
+    from . import entities, notes, topics, vectors
     scored = score_notes(question)
     meaning = vectors.search(question)
     if not scored and not meaning and history:   # a follow-up like "how long does it take?"
         q = " ".join(q for q, _ in history) + " " + question
         scored, meaning = score_notes(q), vectors.search(q)
-    path = {"matched": [], "linked": [], "also": [], "topic": None, "by": {}}
+    path = {"matched": [], "linked": [], "related": [], "also": [], "facts": [], "topic": None, "by": {}}
     fit = fuse([n["id"] for n in ranked(scored)], list(meaning))
     if not fit:
         return path
@@ -225,14 +232,21 @@ def find_path(question, history=()):
     near.sort(key=lambda nb: (-fit.get(nb, 0), -links_in[nb], nb))
     linked = near[:LINKED]
     taken |= set(linked)
-    also = [i for i in order if i not in taken][:max(0, TOP_K - len(taken))]
-    want = matched + linked + also
+    try:
+        related, path["facts"] = entities.hop(question, matched, exclude=taken)
+    except Exception:   # the entity graph is extra: an answer never fails because of it
+        related = []
+    also = [i for i in order if i not in taken and i not in related][:max(0, TOP_K - len(taken))]
+    taken |= set(related)
+    want = matched + linked + related + also
     rows = {r["id"]: r for r in db.query(
         f"SELECT id, title, body FROM notes WHERE id IN ({','.join('?' * len(want))})", want)}
-    for key, ids in (("matched", matched), ("linked", linked), ("also", also)):
+    for key, ids in (("matched", matched), ("linked", linked), ("related", related), ("also", also)):
         path[key] = [rows[i] for i in ids if i in rows]
     for i in linked:
         path["by"][i] = "link"
+    for i in related:
+        path["by"][i] = "entity"
     path["topic"] = topics.best_for([n["id"] for n in path["matched"] + path["linked"]])
     return path
 
@@ -242,7 +256,7 @@ def path_ids(path):
     from . import topics
     t = path.get("topic")
     return {"matched": [n["id"] for n in path["matched"]], "linked": [n["id"] for n in path["linked"]],
-            "also": [n["id"] for n in path["also"]],
+            "related": [n["id"] for n in path.get("related", [])], "also": [n["id"] for n in path["also"]],
             "by": {str(n["id"]): path["by"].get(n["id"], "") for n in path["matched"]},   # words, meaning or both
             "topic": {"title": t["title"], "notes": t["note_ids"], "node": topics.node_id(t["id"])} if t else None}
 
@@ -274,11 +288,14 @@ def best_passages(body, question, limit=NOTE_CHARS, size=1200):
     return "\n…\n".join(chunks[i] for i in sorted(keep))
 
 
-def notes_block(found, topic=None):
-    """found: [(note, how it was found)]. The topic summary, when there is one, comes first."""
+def notes_block(found, topic=None, facts=()):
+    """found: [(note, how it was found)]. The topic summary, when there is one, comes first,
+    then the entity graph's facts that led to the related notes."""
     if not found:
         return "(no website notes matched this question)"
     out = []
+    if facts:
+        out.append("<facts>\n" + "\n".join(html.escape(f) for f in facts) + "\n</facts>")
     if topic:
         out.append(f'<summary title="{html.escape(topic["title"])}" covers="{", ".join(map(str, topic["note_ids"]))}">\n'
                    f'{topic["body"].strip()}\n</summary>')
@@ -302,7 +319,7 @@ def ask(question, history=None):
     s = db.get_settings()
     hist = clean_history(history)
     path = find_path(question, hist)
-    found = [(n, how) for how in ("matched", "linked", "also") for n in path[how]]
+    found = [(n, how) for how in ("matched", "linked", "related", "also") for n in path[how]]
     system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant",
                           appointment_rule=APPOINTMENT_RULE if can_book(s) else "")
     extra = (s.get("assistant_instructions") or "").strip()
@@ -311,7 +328,7 @@ def ask(question, history=None):
                    "and the answer format always come first):\n" + extra[:6000])
     found = [({**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question)}, how)
              for n, how in found]
-    user = f"<notes>\n{notes_block(found, path['topic'])}\n</notes>\n\nVisitor's question: {question}"
+    user = f"<notes>\n{notes_block(found, path['topic'], path.get('facts'))}\n</notes>\n\nVisitor's question: {question}"
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
     try:
@@ -327,7 +344,8 @@ def ask(question, history=None):
     if intent == "answer" and not sources:
         intent = "not_covered" if not found else intent
     answer = trim_opener(str(parsed.get("answer", "")).strip()) or "Sorry, I didn't catch that. Could you ask again?"
-    return {"answer": answer, "intent": intent, "sources": sources, "path": path_ids(path)}
+    return {"answer": answer, "intent": intent, "sources": sources, "path": path_ids(path),
+            "facts": list(path.get("facts") or [])}   # for the owner's Test tab only
 
 
 def write(s, system, user, schema):

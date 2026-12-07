@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import db, notes, topics, vectors, webdata
+from . import db, entities, notes, topics, vectors, webdata
 
 _run_lock = threading.Lock()
 progress = {}   # what the running update is doing now, for the admin page
@@ -57,6 +57,10 @@ def run_update(trigger="manual", log=print):
             log(f"Meaning search update failed: {e}")
         progress.update(step="summaries")
         drafted = topics.run(log)   # summaries are extra; they never fail the update
+        read = 0
+        if s.get("entity_graph", "on") == "on":
+            progress.update(step="entities")
+            read = entities.run(log) or 0   # extra too: a failure is logged, the update still counts
         msg = f"Updated: {stats['pages']} pages read from {len(sites)} site{'s' if len(sites) > 1 else ''}, {added} new notes, {changed} changed"
         if removed:
             msg += f", {removed} removed (gone from the site or spam)"
@@ -66,6 +70,8 @@ def run_update(trigger="manual", log=print):
             msg += f", {stats['errors']} pages could not be read"
         if drafted:
             msg += f", {drafted} topic summar{'y' if drafted == 1 else 'ies'} to review"
+        if read:
+            msg += f", {read} notes read for the entity graph"
         db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
                    "notes_changed = ?, errors = ?, message = ? WHERE id = ?",
                    (db.now(), stats["pages"], added, changed, stats["errors"], msg + ".", run_id))

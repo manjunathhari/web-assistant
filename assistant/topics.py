@@ -261,7 +261,7 @@ def ask(topic, words=0):
     if len(topic) < 3:
         raise ValueError("Type a topic first.")
     path = brain.find_path(topic)
-    ids = sorted({n["id"] for k in ("matched", "linked", "also") for n in path[k]})[:ASK_NOTES]
+    ids = sorted({n["id"] for k in ("matched", "linked", "related", "also") for n in path.get(k, [])})[:ASK_NOTES]
     if not ids:
         raise ValueError("No pages or notes mention that topic yet, so there is nothing to summarise.")
     words = word_limit(words)

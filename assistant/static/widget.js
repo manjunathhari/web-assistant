@@ -411,7 +411,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     var out = [], seen = {};
     function add(id) { if (!seen[id]) { seen[id] = 1; out.push(id); } }
     if (!p) return out;
-    ["matched", "linked", "also"].forEach(function (k) { (p[k] || []).forEach(add); });
+    ["matched", "linked", "related", "also"].forEach(function (k) { (p[k] || []).forEach(add); });
     if (p.topic && p.topic.notes) p.topic.notes.forEach(add);
     if (p.topic && p.topic.node) add(p.topic.node);   // the summary's own dot
     return out;
@@ -907,6 +907,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     var parts = [], m = (path.matched || []).length, l = (path.linked || []).length;
     if (m) parts.push(m + " page" + (m > 1 ? "s" : "") + " fit your question");
     if (l) parts.push("followed links to " + l + " more");
+    var r = (path.related || []).length;
+    if (r) parts.push(r + " related page" + (r > 1 ? "s" : ""));
     if (path.topic && path.topic.title) parts.push("summary: " + path.topic.title);
     return parts.length ? "How Emma found it: " + parts.join(" \u00b7 ") : "";
   }
