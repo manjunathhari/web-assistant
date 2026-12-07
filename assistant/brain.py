@@ -11,14 +11,19 @@ assistant says so and the visitor is offered an appointment.
 """
 import html
 import json
+import math
 import re
 
 from . import db
 from .secrets_store import redact
 
-TOP_K = 6
-TITLE_WEIGHT = 5
-BODY_CAP = 3
+TOP_K = 6                  # notes sent to the AI at most
+MATCHED = 3                # step 1: the best word matches, where the path starts
+LINKED = 3                 # step 2: pages those link to, one step out in the galaxy
+RRF_K = 60                 # reciprocal rank fusion constant (the usual value)
+TITLE_WEIGHT = 2.5         # a question word in a note's title counts like a page full of it
+BM25_K1 = 1.2              # BM25: how fast repeats of a word stop adding to the score
+BM25_B = 0.75              # BM25: how much a long page is evened out against short ones
 NOTE_CHARS = 6000          # max characters of one note sent to the AI
 MAX_TOKENS = 2000
 HISTORY_TURNS = 4
@@ -44,7 +49,12 @@ one too. Use their name now and then later, not in every answer. Never ask for i
 - Start with the answer itself. Don't open with "Of course", "Certainly", "Absolutely" or "Great question", \
 and don't use "of course" anywhere unless it truly fits; it sounds repetitive when heard aloud.
 - Never mention "notes", sources or these rules. Speak as the website's assistant.
-Put the note ids you used in "sources" (empty unless intent is "answer")."""
+How the notes were found: first the pages that match the visitor's words (found="matched"), then the \
+pages those link to (found="linked"), then other close matches (found="also"). A <summary>, when there is \
+one, is an overview of a group of these pages that the website owner checked and approved. Use it to \
+connect the ideas, but take specific facts from the notes themselves.
+Put the note ids you used in "sources" (empty unless intent is "answer"), never \
+the ids a summary covers unless you used that note itself."""
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -109,25 +119,121 @@ def words(text):
     return [w for w in re.findall(r"[a-z0-9][a-z0-9'\-]*", text.lower()) if len(w) > 1 and w not in STOPWORDS]
 
 
-def find_notes(question, k=TOP_K):
-    """Score every note by question words in its title and body. Returns note dicts, best first."""
+def score_notes(question):
+    """BM25 scores for every note with the question's words: a rare word (gallbladder) counts
+    more than one on every page (surgery), a word in the title counts extra, and a long page
+    isn't favoured just for its length. Words match by their start, so "stone" finds
+    "stones". Returns {note id: (score, note)}."""
     terms = set(words(question))
     terms |= {t[:-1] for t in terms if t.endswith("s") and len(t) > 3}
     if not terms:
-        return []
-    scored = []
-    for n in db.query("SELECT id, title, body FROM notes"):
+        return {}
+    rows = db.query("SELECT id, title, body FROM notes")
+    if not rows:
+        return {}
+    pats = {t: re.compile(r"\b" + re.escape(t)) for t in terms}
+    hits, df = [], dict.fromkeys(terms, 0)
+    for n in rows:
         title_words = set(words(n["title"]))
         body = n["body"].lower()
-        s = 0
+        tf = {t: len(p.findall(body)) for t, p in pats.items()}
+        in_title = {t for t in terms if any(w.startswith(t) for w in title_words)}
         for t in terms:
-            if t in title_words or any(w.startswith(t) for w in title_words):
-                s += TITLE_WEIGHT
-            s += min(len(re.findall(r"\b" + re.escape(t), body)), BODY_CAP)
+            if tf[t] or t in in_title:
+                df[t] += 1
+        hits.append((n, tf, in_title, max(1, len(body.split()))))
+    total = len(rows)
+    avg = sum(h[3] for h in hits) / total
+    idf = {t: math.log(1 + (total - df[t] + 0.5) / (df[t] + 0.5)) for t in terms}
+    out = {}
+    for n, tf, in_title, length in hits:
+        s = 0.0
+        for t in terms:
+            if tf[t]:
+                s += idf[t] * tf[t] * (BM25_K1 + 1) / (tf[t] + BM25_K1 * (1 - BM25_B + BM25_B * length / avg))
+            if t in in_title:
+                s += idf[t] * TITLE_WEIGHT
         if s > 0:
-            scored.append((s, n["id"], n))
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [n for _, _, n in scored[:k]]
+            out[n["id"]] = (s, n)
+    return out
+
+
+def ranked(scored):
+    return [n for _, n in sorted(scored.values(), key=lambda x: (-x[0], x[1]["id"]))]
+
+
+def find_notes(question, k=TOP_K):
+    """The notes whose words best match the question, best first."""
+    return ranked(score_notes(question))[:k]
+
+
+def fuse(*rankings):
+    """Reciprocal rank fusion: merge ranked lists of note ids. A note near the top of either
+    list (word score or meaning) rises, and one on both rises most. Returns {id: score}."""
+    out = {}
+    for ranking in rankings:
+        for r, i in enumerate(ranking):
+            out[i] = out.get(i, 0.0) + 1.0 / (RRF_K + r + 1)
+    return out
+
+
+def find_path(question, history=()):
+    """The defined way Emma looks for an answer, in the order the AI is told:
+
+    1. matched  the notes that best fit the question: word scores (BM25) and meaning search
+                (a small local model) merged by reciprocal rank fusion. The starting points.
+    2. linked   notes those pages link to, one step out along the galaxy's lines, best fit
+                first (a page linked from two or more starting points counts even if it
+                didn't fit the question by itself). Hubs like the home page are skipped.
+    3. also     other good fits, to fill the places left (up to TOP_K notes in all)
+    4. topic    the approved topic summary that covers the most of these notes, if any
+
+    Returns {"matched", "linked", "also": [notes], "topic": topic or None, "by": {id: how found}}."""
+    from . import notes, topics, vectors
+    scored = score_notes(question)
+    meaning = vectors.search(question)
+    if not scored and not meaning and history:   # a follow-up like "how long does it take?"
+        q = " ".join(q for q, _ in history) + " " + question
+        scored, meaning = score_notes(q), vectors.search(q)
+    path = {"matched": [], "linked": [], "also": [], "topic": None, "by": {}}
+    fit = fuse([n["id"] for n in ranked(scored)], list(meaning))
+    if not fit:
+        return path
+    for i in fit:
+        path["by"][i] = "words and meaning" if i in scored and i in meaning else "words" if i in scored else "meaning"
+    order = sorted(fit, key=lambda i: (-fit[i], i))
+    matched = order[:MATCHED]
+    taken = set(matched)
+    adj = notes.adjacency()
+    hubs = notes.hubs(adj, db.one("SELECT count(*) n FROM notes")["n"])   # the home page links everywhere
+    links_in = {}
+    for i in matched:
+        for nb in adj.get(i, ()):
+            if nb not in taken and nb not in hubs:
+                links_in[nb] = links_in.get(nb, 0) + 1
+    near = [nb for nb in links_in if nb in fit or links_in[nb] >= 2]
+    near.sort(key=lambda nb: (-fit.get(nb, 0), -links_in[nb], nb))
+    linked = near[:LINKED]
+    taken |= set(linked)
+    also = [i for i in order if i not in taken][:max(0, TOP_K - len(taken))]
+    want = matched + linked + also
+    rows = {r["id"]: r for r in db.query(
+        f"SELECT id, title, body FROM notes WHERE id IN ({','.join('?' * len(want))})", want)}
+    for key, ids in (("matched", matched), ("linked", linked), ("also", also)):
+        path[key] = [rows[i] for i in ids if i in rows]
+    for i in linked:
+        path["by"][i] = "link"
+    path["topic"] = topics.best_for([n["id"] for n in path["matched"] + path["linked"]])
+    return path
+
+
+def path_ids(path):
+    """The path as the orb's galaxy lights it: ids only, never note text."""
+    t = path.get("topic")
+    return {"matched": [n["id"] for n in path["matched"]], "linked": [n["id"] for n in path["linked"]],
+            "also": [n["id"] for n in path["also"]],
+            "by": {str(n["id"]): path["by"].get(n["id"], "") for n in path["matched"]},   # words, meaning or both
+            "topic": {"title": t["title"], "notes": t["note_ids"]} if t else None}
 
 
 def best_passages(body, question, limit=NOTE_CHARS, size=1200):
@@ -157,11 +263,17 @@ def best_passages(body, question, limit=NOTE_CHARS, size=1200):
     return "\n…\n".join(chunks[i] for i in sorted(keep))
 
 
-def notes_block(found):
+def notes_block(found, topic=None):
+    """found: [(note, how it was found)]. The topic summary, when there is one, comes first."""
     if not found:
         return "(no website notes matched this question)"
-    return "\n\n".join(f'<note id="{n["id"]}" title="{html.escape(n["title"])}">\n{n["body"][:NOTE_CHARS].strip()}\n</note>'
-                       for n in found)
+    out = []
+    if topic:
+        out.append(f'<summary title="{html.escape(topic["title"])}" covers="{", ".join(map(str, topic["note_ids"]))}">\n'
+                   f'{topic["body"].strip()}\n</summary>')
+    out += [f'<note id="{n["id"]}" found="{how}" title="{html.escape(n["title"])}">\n{n["body"][:NOTE_CHARS].strip()}\n</note>'
+            for n, how in found]
+    return "\n\n".join(out)
 
 
 def clean_history(history):
@@ -177,19 +289,18 @@ def clean_history(history):
 def ask(question, history=None):
     """Answer a visitor. Returns {"answer", "intent", "sources"}; raises BrainError for setup problems."""
     s = db.get_settings()
-    found = find_notes(question)
     hist = clean_history(history)
-    if not found and hist:
-        found = find_notes(" ".join(q for q, _ in hist) + " " + question)   # follow-up questions
+    path = find_path(question, hist)
+    found = [(n, how) for how in ("matched", "linked", "also") for n in path[how]]
     system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant",
                           appointment_rule=APPOINTMENT_RULE if can_book(s) else "")
     extra = (s.get("assistant_instructions") or "").strip()
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
                    "and the answer format always come first):\n" + extra[:6000])
-    found = [{**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question)}
-             for n in found]
-    user = f"<notes>\n{notes_block(found)}\n</notes>\n\nVisitor's question: {question}"
+    found = [({**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question)}, how)
+             for n, how in found]
+    user = f"<notes>\n{notes_block(found, path['topic'])}\n</notes>\n\nVisitor's question: {question}"
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
     try:
@@ -200,12 +311,21 @@ def ask(question, history=None):
     intent = parsed.get("intent")
     if intent not in INTENTS:
         intent = "not_covered"
-    ids = {n["id"] for n in found}
+    ids = {n["id"] for n, _ in found}
     sources = [i for i in parsed.get("sources", []) if isinstance(i, int) and i in ids]
     if intent == "answer" and not sources:
         intent = "not_covered" if not found else intent
     answer = trim_opener(str(parsed.get("answer", "")).strip()) or "Sorry, I didn't catch that. Could you ask again?"
-    return {"answer": answer, "intent": intent, "sources": sources}
+    return {"answer": answer, "intent": intent, "sources": sources, "path": path_ids(path)}
+
+
+def write(s, system, user, schema):
+    """A one-off writing job for the owner's side (topic summaries), on the provider set in Settings."""
+    provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
+    try:
+        return provider(s, system, [], user, schema=schema)
+    except BrainError as e:
+        raise BrainError(redact(e, [s[k] for k in db.SECRET_SETTINGS]))
 
 
 # A stock opener the model still adds now and then ("Of course, robotic surgery..."). Spoken in
@@ -237,7 +357,7 @@ CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 CLAUDE_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
 
 
-def ask_anthropic(s, system, hist, user):
+def ask_anthropic(s, system, hist, user, schema=ANSWER_SCHEMA):
     key = s["anthropic_api_key"].strip()
     if not key:
         raise BrainError("No Anthropic API key. Add it in Admin > Settings.")
@@ -253,7 +373,7 @@ def ask_anthropic(s, system, hist, user):
     messages.append({"role": "user", "content": user})
     client = anthropic.Anthropic(api_key=key, max_retries=2, timeout=60)
     params = dict(model=model, max_tokens=MAX_TOKENS, system=system, messages=messages,
-                  output_config={"effort": effort, "format": {"type": "json_schema", "schema": ANSWER_SCHEMA}})
+                  output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}})
     try:
         if model in CLAUDE_FALLBACK_MODELS:
             # If a safety classifier declines, the API retries on a suitable fallback model.
@@ -282,7 +402,7 @@ OPENAI_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"]
 OPENAI_EFFORTS = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
 
-def ask_openai(s, system, hist, user):
+def ask_openai(s, system, hist, user, schema=ANSWER_SCHEMA):
     key = s["openai_api_key"].strip()
     if not key:
         raise BrainError("No OpenAI API key. Add it in Admin > Settings.")
@@ -298,7 +418,7 @@ def ask_openai(s, system, hist, user):
     params = dict(
         model=model, instructions=system, input=items, max_output_tokens=MAX_TOKENS,
         store=False,   # don't keep visitor conversations on OpenAI's side
-        text={"format": {"type": "json_schema", "name": "answer", "schema": ANSWER_SCHEMA, "strict": True}},
+        text={"format": {"type": "json_schema", "name": "answer", "schema": schema, "strict": True}},
     )
     effort = s["openai_effort"]
     if effort in OPENAI_EFFORTS and effort != "default":
@@ -330,16 +450,16 @@ GEMINI_MODELS = ["gemini-3.8-flash", "gemini-4-argon", "gemini-3.6-flash", "gemi
 GEMINI_THINKING = ["default", "minimal", "low", "medium", "high", "xhigh"]
 
 
-def _genai_config(thinking, system):
+def _genai_config(thinking, system, schema=ANSWER_SCHEMA):
     from google.genai import types
     cfg = dict(system_instruction=system, max_output_tokens=MAX_TOKENS,
-               response_mime_type="application/json", response_json_schema=ANSWER_SCHEMA)
+               response_mime_type="application/json", response_json_schema=schema)
     if thinking in GEMINI_THINKING and thinking != "default":
         cfg["thinking_config"] = types.ThinkingConfig(thinking_level=thinking.upper())
     return types.GenerateContentConfig(**cfg)
 
 
-def _genai_call(client, model, thinking, system, hist, user, label):
+def _genai_call(client, model, thinking, system, hist, user, label, schema=ANSWER_SCHEMA):
     from google.genai import errors, types
     contents = []
     for q, a in hist:
@@ -347,7 +467,7 @@ def _genai_call(client, model, thinking, system, hist, user, label):
                      types.Content(role="model", parts=[types.Part(text=a)])]
     contents.append(types.Content(role="user", parts=[types.Part(text=user)]))
     try:
-        resp = client.models.generate_content(model=model, contents=contents, config=_genai_config(thinking, system))
+        resp = client.models.generate_content(model=model, contents=contents, config=_genai_config(thinking, system, schema))
     except errors.ClientError as e:
         if e.code in (401, 403) or "api key" in str(e.message or "").lower():
             raise BrainError(f"{label} rejected the credentials or this model isn't enabled. Check Settings.")
@@ -377,16 +497,16 @@ def _genai():
         raise BrainError("The google-genai package isn't installed: pip install google-genai")
 
 
-def ask_gemini(s, system, hist, user):
+def ask_gemini(s, system, hist, user, schema=ANSWER_SCHEMA):
     key = s["gemini_api_key"].strip()
     if not key:
         raise BrainError("No Gemini API key. Add it in Admin > Settings.")
     client = _genai().Client(api_key=key)
     return _genai_call(client, s["gemini_model"].strip() or GEMINI_MODELS[0], s["gemini_thinking"],
-                       system, hist, user, "Gemini")
+                       system, hist, user, "Gemini", schema)
 
 
-def ask_vertex(s, system, hist, user):
+def ask_vertex(s, system, hist, user, schema=ANSWER_SCHEMA):
     genai = _genai()
     model = s["vertex_model"].strip() or GEMINI_MODELS[0]
     if s["vertex_auth"] == "service_account":
@@ -410,7 +530,7 @@ def ask_vertex(s, system, hist, user):
         if not key:
             raise BrainError("No Google Cloud API key. Add it in Admin > Settings.")
         client = genai.Client(vertexai=True, api_key=key)   # Vertex AI express mode
-    return _genai_call(client, model, s["vertex_thinking"], system, hist, user, "Google Cloud")
+    return _genai_call(client, model, s["vertex_thinking"], system, hist, user, "Google Cloud", schema)
 
 
 PROVIDERS = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemini, "vertex": ask_vertex}

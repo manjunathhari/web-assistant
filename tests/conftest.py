@@ -9,6 +9,7 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ["NO_SCHEDULER"] = "1"
+os.environ.setdefault("MEANING_SEARCH", "off")   # tests that use meaning search turn it on with a small fake model
 os.environ["ALLOW_PRIVATE_SITES"] = "1"   # the test website runs on 127.0.0.1
 
 SITE = {

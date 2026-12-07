@@ -54,6 +54,34 @@ CREATE TABLE IF NOT EXISTS runs (
     errors       INTEGER NOT NULL DEFAULT 0,
     message      TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS topics (               -- AI-drafted overviews of a group of linked notes
+    id          INTEGER PRIMARY KEY,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    gap         TEXT NOT NULL DEFAULT '',       -- what these pages don't answer (owner only)
+    note_ids    TEXT NOT NULL,                  -- JSON list of the notes it was written from
+    fingerprint TEXT NOT NULL DEFAULT '',       -- those notes' ids and update times when written
+    status      TEXT NOT NULL DEFAULT 'draft',  -- draft | approved (only approved ones reach the AI)
+    edited      INTEGER NOT NULL DEFAULT 0,     -- owner edited it: updates won't rewrite it
+    updated_at  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS questions (            -- visitor questions Emma couldn't answer
+    id          INTEGER PRIMARY KEY,
+    question    TEXT NOT NULL,
+    norm        TEXT UNIQUE NOT NULL,           -- lower case words, so repeats are counted once
+    asked       INTEGER NOT NULL DEFAULT 1,
+    first_at    REAL NOT NULL,
+    last_at     REAL NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',   -- open | noted | dismissed
+    note_id     INTEGER
+);
+CREATE TABLE IF NOT EXISTS note_vectors (         -- meaning search (vectors.py): each note's parts
+    note_id  INTEGER NOT NULL,
+    part     INTEGER NOT NULL,
+    hash     TEXT NOT NULL,                     -- the note's title and text when embedded
+    vec      BLOB NOT NULL,                     -- float32, unit length
+    PRIMARY KEY (note_id, part)
+);
 CREATE TABLE IF NOT EXISTS admins (
     username  TEXT PRIMARY KEY,
     pw_hash   TEXT NOT NULL

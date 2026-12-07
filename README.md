@@ -57,7 +57,8 @@ To build it yourself on Windows: `pip install -r requirements.txt pyinstaller` t
 - **Pages**: every page found, its status, and a link to its note.
 - **Notes**: review, edit, delete, or add notes. Edited notes are never overwritten by updates; deleted page notes are not brought back (restore them from Pages).
 - **Uploads**: PDF, Word, TXT, MD, HTML or CSV files become notes too.
-- **Test**: ask questions as a visitor would and see which notes were used.
+- **Learning**: questions Emma couldn't answer (write a note for one, or dismiss it), and topic summaries to review (see below).
+- **Test**: ask questions as a visitor would and see which notes were used and the path that found them.
 - **Install**: the one line to paste into the website:
 
 ```html
@@ -74,6 +75,22 @@ To put the orb **in the page** instead of floating in a corner, name the element
 The orb sits centred in that element. Nothing opens by itself there: a tap on the orb opens the full-page view at once (the galaxy and the message board), she greets and listens, and closing it puts the orb back in the page. If nothing on the page matches, the orb floats as usual. Nothing above that element may use a CSS `transform`, `filter` or its own stacking order, or the full-page view is cut to it or sits under the page. Other options on the script tag: `data-position` (`bottom-center`, `bottom-left`), `data-size` (60 to 220), `data-label="off"`, `data-filler="off"`, `data-autoopen="off"`.
 
 The website must use https for the microphone to work. Speech uses the visitor's browser (Chrome, Edge, Safari); browsers without speech recognition get a small text box instead.
+
+### How Emma finds an answer
+
+Every question takes the same five steps (`brain.find_path`), and the galaxy lights exactly that path:
+
+1. **Find**: notes that fit the question, by their words (BM25: rare words count more, titles count extra) and by meaning (a small local model, bge-small-en-v1.5 via fastembed, so "keyhole" finds "laparoscopic"). The two rankings are merged with reciprocal rank fusion. The top 3 are the starting points.
+2. **Follow links**: up to 3 notes those pages link to, along the galaxy's lines (a page linked from two starting points counts even without the question's words). Hubs such as the home page are skipped. Other good fits fill the rest, up to 6 notes.
+3. **Summary**: the approved topic summary that covers the most of these notes, if there is one.
+4. **Answer**: the AI gets the notes labelled with how each was found, and answers only from them.
+5. **Show**: the answer carries the path (note ids only), and the galaxy lights those notes and the links between them.
+
+**Topic summaries** follow the "knowledge reflection" idea: after each update (or "Draft summaries now" under Learning), the AI drafts a 3 to 5 sentence overview of each group of linked notes that share their words, plus one question those pages don't answer (shown only to the owner). A summary is used only after the owner approves it. If its pages change, it goes back to draft; one the owner edited is never rewritten.
+
+**Meaning search** runs inside the server's Docker image (the model is baked in, about 130 MB; nothing leaves the server). Without fastembed installed (the Windows .exe, plain dev setups), or with `MEANING_SEARCH=off`, Emma finds notes by their words alone.
+
+**Unanswered questions**: when Emma can't answer a visitor, the question's text (nothing else) is listed under Learning, counted if it repeats.
 
 ### AI providers
 
@@ -121,7 +138,10 @@ KOKORO_VOICES=models/voices-v1.0.bin python -m aria_voice.server`, then start th
 - `assistant/webdata.py`: reads the website (sitemap first, else follows links) into the pages table. Also runs alone: `python -m assistant.webdata https://example.com`
 - `assistant/notes.py`: pages and uploads to notes, owner edits, export to `notes/` for the galaxy
 - `assistant/updater.py`: update runs, schedule, the "Updated" result
-- `assistant/brain.py`: picks the right notes and asks Claude, OpenAI, Gemini or Google Cloud for a short spoken answer
+- `assistant/brain.py`: finds the answer's path (words, meaning, links, summary) and asks Claude, OpenAI, Gemini or Google Cloud for a short spoken answer
+- `assistant/vectors.py`: meaning search with a small local model (optional: `requirements-meaning.txt`)
+- `assistant/topics.py`: topic summaries, drafted by the AI and approved by the owner
+- `assistant/questions.py`: questions Emma couldn't answer
 - `assistant/secrets_store.py`: encrypts API keys at rest and scrubs them from error messages
 - `assistant/auth.py`: owner login (hashed password, signed cookie, lockout after 5 wrong tries)
 - `assistant/app.py`: the server; `assistant/static/`: admin pages and `widget.js` (the orb)

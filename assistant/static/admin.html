@@ -48,6 +48,9 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
 .drop{border:2px dashed var(--line);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
 .drop.over{border-color:var(--blue);color:var(--blue)}
 .prov{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}.prov h3{font-size:14px;margin:8px 0 0}
+.topic{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:12px}
+.topic textarea{min-height:110px;font-family:inherit;font-size:14px}.topic .tag.approved{color:var(--green)}.topic .tag.draft{color:#b45309}
+.gap{margin-top:6px;font-size:13px;color:#b45309}
 .prov.off,.va.off{display:none}.keyhint{font-size:12px;color:var(--green)}.keyhint button{margin-left:6px;font-size:12px;background:none;border:0;color:var(--red);cursor:pointer}
 </style>
 </head>
@@ -90,6 +93,20 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
         <div class="list" id="noteList"></div></div>
       <div class="card" id="editor"><p class="muted">Pick a note to review, edit or delete it.</p></div>
     </div>
+  </section>
+
+  <section id="learning">
+    <div class="card"><h2>How Emma finds an answer</h2>
+      <p class="muted" style="margin:0">1. <b>Find</b>: pages that fit the question, by their words (BM25) and by meaning (a small model on this server), merged.
+        2. <b>Follow links</b>: the pages those link to, along the galaxy's lines. 3. <b>Summary</b>: the approved topic summary for those pages, if there is one.
+        4. <b>Answer</b>: the AI answers only from these. 5. <b>Show</b>: the galaxy lights exactly this path. Try it under Test.</p></div>
+    <div class="card"><h2>Questions Emma couldn't answer</h2>
+      <p class="muted">Visitors' questions that weren't covered (only the question is kept). Write a note to answer one, and Emma can answer it next time. A question asked again after you wrote its note comes back here.</p>
+      <div style="overflow:auto"><table><thead><tr><th>Question</th><th>Asked</th><th>Last asked</th><th></th></tr></thead><tbody id="qRows"></tbody></table></div></div>
+    <div class="card"><h2>Topic summaries</h2>
+      <p class="muted">After each update the AI drafts a short overview of each group of linked pages that share a topic. Emma only uses a summary after you approve it. Each one also names a question its pages don't answer (only you see that line).</p>
+      <button class="btn" id="draftTopics">Draft summaries now</button> <span class="muted" id="topicMsg"></span>
+      <div id="topicList"></div></div>
   </section>
 
   <section id="uploads">
@@ -200,7 +217,7 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
 
 <script>
 const $ = (id) => document.getElementById(id);
-const TABS = [["overview", "Overview"], ["pages", "Pages"], ["notesTab", "Notes"], ["uploads", "Uploads"],
+const TABS = [["overview", "Overview"], ["pages", "Pages"], ["notesTab", "Notes"], ["learning", "Learning"], ["uploads", "Uploads"],
               ["settings", "Settings"], ["test", "Test"], ["install", "Install"]];
 let settings = {}, watching = false, currentNote = null;
 
@@ -232,7 +249,7 @@ function show(id) {
   document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === id));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === id));
   try { localStorage.setItem("tab", id); } catch (e) {}
-  ({overview: loadStatus, pages: loadPages, notesTab: loadNotes, settings: loadSettings, install: loadInstall})[id]?.();
+  ({overview: loadStatus, pages: loadPages, notesTab: loadNotes, learning: loadLearning, settings: loadSettings, install: loadInstall})[id]?.();
 }
 
 // ---------------- settings
@@ -296,7 +313,8 @@ $("pwSave").onclick = async () => {
 async function loadStatus() {
   const s = await api("status");
   const c = s.counts;
-  $("stats").replaceChildren(...[["pages", "Website pages"], ["notes", "Notes"], ["uploads", "Uploaded files"]]
+  $("stats").replaceChildren(...[["pages", "Website pages"], ["notes", "Notes"], ["uploads", "Uploaded files"],
+    ["questions", "Questions to answer"], ["drafts", "Summaries to review"]]
     .map(([k, label]) => el("div", {class: "stat"}, el("b", {}, String(c[k])), el("span", {}, label))));
   $("readyMsg").textContent = s.ready ? "" : "The AI key isn't set yet. Add it under Settings so the orb can answer.";
   $("nextRun").textContent = s.next_run ? "Next scheduled update: " + s.next_run.replace("T", " ") : "No schedule set";
@@ -312,8 +330,10 @@ async function loadStatus() {
   return s;
 }
 function progressText(p) {
-  if (!p || (!p.site && p.step !== "notes")) return "Updating… reading the website and refreshing notes.";
+  if (!p || (!p.site && !p.step)) return "Updating… reading the website and refreshing notes.";
   if (p.step === "notes" && !p.site) return "Updating… pages read, now refreshing the notes.";
+  if (p.step === "meaning") return "Updating… notes refreshed, now preparing meaning search.";
+  if (p.step === "summaries") return "Updating… now drafting topic summaries for you to review.";
   const site = p.site.replace(/^https?:\/\//, "");
   return "Updating… reading " + site + (p.sites > 1 ? " (site " + p.site_no + " of " + p.sites + ")" : "")
     + ": " + p.read + " of about " + p.total + " pages. About 1 second per page.";
@@ -420,9 +440,64 @@ $("testForm").onsubmit = async (e) => {
     box.replaceChildren(r.answer, el("div", {class: "muted"},
       r.setup_error ? "Setup problem: " + r.setup_error :
       r.intent === "not_covered" ? "Not in the notes, so an appointment was offered." :
-      r.source_titles?.length ? "Used: " + r.source_titles.join(", ") : r.intent));
+      r.source_titles?.length ? "Used: " + r.source_titles.join(", ") : r.intent),
+      r.path_titles ? el("div", {class: "muted"}, pathText(r.path_titles)) : "");
   } catch (err) { box.textContent = "Error: " + err.message; }
   $("chat").scrollTop = $("chat").scrollHeight;
+};
+
+function pathText(p) {
+  const parts = [];
+  if (p.matched.length) parts.push("1. Found: " + p.matched.join(", "));
+  if (p.linked.length) parts.push("2. Followed links to: " + p.linked.join(", "));
+  if (p.also.length) parts.push("Also read: " + p.also.join(", "));
+  if (p.topic) parts.push("3. Summary: " + p.topic);
+  return parts.join(" · ");
+}
+
+// ---------------- learning: unanswered questions, topic summaries
+let learnTimer = null;
+async function loadLearning() {
+  const j = await api("learning");
+  $("qRows").replaceChildren(...j.questions.map(q => el("tr", {}, el("td", {}, q.question), el("td", {}, q.asked + "×"),
+    el("td", {}, when(q.last_at)), el("td", {style: "white-space:nowrap"},
+      el("button", {class: "btn", onclick: async () => {
+        const r = await api("questions/" + q.id + "/note", {method: "POST"});
+        show("notesTab"); openNote(r.id); toast("Write the answer in this note and press Save");
+      }}, "Write a note"), " ",
+      el("button", {class: "btn ghost", onclick: async () => { await api("questions/" + q.id + "/dismiss", {method: "POST"}); loadLearning(); }}, "Dismiss")))));
+  if (!j.questions.length) $("qRows").append(el("tr", {}, el("td", {colspan: 4, class: "muted"}, "Nothing yet. Questions Emma can't answer will show here.")));
+  $("draftTopics").disabled = j.drafting;
+  $("topicMsg").textContent = j.drafting ? "Drafting… this takes a few seconds per summary." : j.last;
+  $("topicList").replaceChildren(...j.topics.map(topicCard));
+  if (!j.topics.length) $("topicList").append(el("p", {class: "muted"}, "No summaries yet. Press \"Draft summaries now\" (it needs the AI key) or run an update."));
+  clearTimeout(learnTimer);
+  if (j.drafting) learnTimer = setTimeout(() => { if ($("learning").classList.contains("on")) loadLearning(); }, 3000);
+}
+function topicCard(t) {
+  const title = el("input", {value: t.title}), body = el("textarea", {});
+  body.value = t.body;
+  const approved = t.status === "approved";
+  return el("div", {class: "topic"},
+    el("div", {}, el("span", {class: "tag " + t.status}, approved ? "approved, Emma uses it" : "draft, not used yet"),
+      t.edited ? el("span", {class: "tag", style: "margin-left:6px"}, "edited by you") : ""),
+    el("label", {}, "Title"), title, el("label", {}, "Summary"), body,
+    t.gap ? el("div", {class: "gap"}, "Not covered by these pages: " + t.gap) : "",
+    el("div", {class: "muted", style: "margin-top:6px"}, "Written from: ", ...t.notes.flatMap((n, i) => [i ? ", " : "",
+      el("a", {href: "#", onclick: (e) => { e.preventDefault(); show("notesTab"); openNote(n.id); }}, n.title)])),
+    el("div", {style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"},
+      el("button", {class: "btn", onclick: async () => {
+        if (title.value !== t.title || body.value !== t.body)   // only a real edit keeps it from being redrafted
+          await api("topics/" + t.id, {method: "PUT", body: {title: title.value, body: body.value}});
+        await api("topics/" + t.id + "/approve", {method: "POST", body: {approved: true}}); toast("Approved"); loadLearning(); }}, approved ? "Save" : "Approve"),
+      approved ? el("button", {class: "btn ghost", onclick: async () => {
+        await api("topics/" + t.id + "/approve", {method: "POST", body: {approved: false}}); toast("Emma won't use it now"); loadLearning(); }}, "Stop using") : "",
+      el("button", {class: "btn red", onclick: async () => { if (!confirm("Delete this summary?")) return;
+        await api("topics/" + t.id, {method: "DELETE"}); loadLearning(); }}, "Delete")));
+}
+$("draftTopics").onclick = async () => {
+  try { await api("topics/draft", {method: "POST"}); toast("Drafting summaries"); loadLearning(); }
+  catch (e) { toast(e.message); }
 };
 
 // ---------------- install & galaxy

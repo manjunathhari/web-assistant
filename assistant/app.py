@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from . import auth, brain, db, notes, updater, voice
+from . import auth, brain, db, notes, questions, topics, updater, vectors, voice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -174,7 +174,7 @@ def appointment_card(s):
     return card
 
 
-def answer_question(body):
+def answer_question(body, log_unanswered=False):
     question = str((body or {}).get("question", "")).strip()[:1000]
     if not question:
         raise HTTPException(400, "Ask a question first.")
@@ -192,6 +192,7 @@ def answer_question(body):
         result["intent"] = "not_covered"   # no number or booking site set: offer the booking link instead
     if result["intent"] == "appointment":
         result["sources"] = []
+        result["path"] = None
         result["appointment_card"] = appointment_card(s)
     if result["intent"] == "not_covered":
         result["appointment_text"] = s["appointment_text"]
@@ -199,6 +200,8 @@ def answer_question(body):
         if (s["appointment_text"] and s["appointment_text"] not in result["answer"]
                 and "appointment" not in result["answer"].lower()):   # the answer already offers one
             result["answer"] = result["answer"].rstrip() + " " + s["appointment_text"]
+        if log_unanswered and "setup_error" not in result:
+            questions.log(question)   # for the owner's list in Admin > Learning
     return result
 
 
@@ -252,7 +255,7 @@ async def ask(request: Request):
         body = await request.json()
     except Exception:
         raise HTTPException(400, "Send JSON like {\"question\": \"...\"}")
-    result = answer_question(body)
+    result = answer_question(body, log_unanswered=True)
     result.pop("setup_error", None)   # visitors never see setup details
     return result
 
@@ -464,6 +467,8 @@ def status(request: Request):
             "pages": db.one("SELECT count(*) AS n FROM pages")["n"],
             "notes": db.one("SELECT count(*) AS n FROM notes")["n"],
             "uploads": db.one("SELECT count(DISTINCT source_ref) AS n FROM notes WHERE source = 'upload'")["n"],
+            "questions": questions.count_open(),
+            "drafts": db.one("SELECT count(*) AS n FROM topics WHERE status = 'draft'")["n"],
         },
         "galaxy": os.path.exists(os.path.join(VIEWER_DIR, "index.html")),
         "ready": ai_ready(s),
@@ -569,7 +574,95 @@ async def test_ask(request: Request):
     result = answer_question(await request.json())
     if result["sources"]:
         result["source_titles"] = [notes.get_note(i)["title"] for i in result["sources"] if notes.get_note(i)]
+    path = result.get("path")
+    if path:   # the owner sees the whole path the answer took
+        title = lambda i: (notes.get_note(i) or {}).get("title", f"note {i}")
+        result["path_titles"] = {k: [title(i) for i in path[k]] for k in ("matched", "linked", "also")}
+        result["path_titles"]["matched"] = [f"{title(i)} ({path['by'].get(str(i), '')})" for i in path["matched"]]
+        result["path_titles"]["topic"] = path["topic"]["title"] if path["topic"] else ""
     return result
+
+
+# ---------------------------------------------------------------- admin: learning
+def note_titles(ids):
+    if not ids:
+        return []
+    rows = {r["id"]: r["title"] for r in db.query(
+        f"SELECT id, title FROM notes WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    return [{"id": i, "title": rows[i]} for i in ids if i in rows]
+
+
+@app.get("/admin/api/learning")
+def learning(request: Request):
+    require_admin(request)
+    return {"questions": questions.open_questions(),
+            "topics": [{**t, "notes": note_titles(t["note_ids"])} for t in topics.all_topics()],
+            "drafting": topics.is_running() or updater.is_running(),
+            "last": topics.status.get("last", "")}
+
+
+@app.post("/admin/api/questions/{qid}/note")
+def question_to_note(request: Request, qid: int):
+    """Start a note for a question Emma couldn't answer; the owner writes the answer in it."""
+    require_admin(request)
+    q = questions.get(qid)
+    if not q:
+        raise HTTPException(404, "Question not found")
+    nid = notes.add_note(q["question"], "")
+    questions.mark(qid, "noted", nid)
+    return {"id": nid}
+
+
+@app.post("/admin/api/questions/{qid}/dismiss")
+def question_dismiss(request: Request, qid: int):
+    require_admin(request)
+    if not questions.get(qid):
+        raise HTTPException(404, "Question not found")
+    questions.mark(qid, "dismissed")
+    return {"ok": True}
+
+
+@app.post("/admin/api/topics/draft")
+def topics_draft(request: Request):
+    require_admin(request)
+    if not ai_ready(db.get_settings()):
+        raise HTTPException(400, "Set the AI key in Settings first.")
+    if updater.is_running() or not topics.start():
+        raise HTTPException(409, "Summaries are already being drafted.")
+    return {"ok": True}
+
+
+def topic_or_404(topic_id):
+    t = topics.get(topic_id)
+    if not t:
+        raise HTTPException(404, "Summary not found")
+    return t
+
+
+@app.post("/admin/api/topics/{topic_id}/approve")
+async def topic_approve(request: Request, topic_id: int):
+    require_admin(request)
+    topic_or_404(topic_id)
+    b = await request.json()
+    topics.approve(topic_id, bool(b.get("approved", True)))
+    return {"ok": True}
+
+
+@app.put("/admin/api/topics/{topic_id}")
+async def topic_save(request: Request, topic_id: int):
+    require_admin(request)
+    topic_or_404(topic_id)
+    b = await request.json()
+    topics.edit(topic_id, b.get("title", ""), b.get("body", ""))
+    return {"ok": True}
+
+
+@app.delete("/admin/api/topics/{topic_id}")
+def topic_delete(request: Request, topic_id: int):
+    require_admin(request)
+    topic_or_404(topic_id)
+    topics.delete(topic_id)
+    return {"ok": True}
 
 
 @app.post("/admin/api/voice-test")
@@ -618,6 +711,7 @@ def startup():
     if code:
         print(f"\n  First start: open /admin and use setup code {code}\n  (also saved in {auth.SETUP_CODE_PATH})\n")
     updater.mark_interrupted_runs()
+    vectors.refresh_in_background()   # meaning search: embed any notes that changed while it was off
     if os.environ.get("NO_SCHEDULER") != "1":
         updater.start_scheduler()
         s = db.get_settings()

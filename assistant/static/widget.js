@@ -103,7 +103,7 @@ border-radius:14px;padding:11px 13px 12px;color:#e0f2fe;font-size:13px;line-heig
 .info .s{color:rgba(186,230,253,.7);font-size:12px}\
 .info .go{display:inline-block;margin-top:7px;color:#7dd3fc;text-decoration:none;font-weight:600}.info .go:hover{text-decoration:underline}\
 .info .n{margin-top:9px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:rgba(186,230,253,.6)}\
-.info .chips{margin-top:5px}\
+.info .chips{margin-top:5px}.info .p{margin-top:8px}\
 .info .ix{position:absolute;right:8px;top:8px;width:24px;height:24px;border-radius:50%;border:1px solid rgba(226,232,240,.3);\
 background:transparent;color:#e0f2fe;font-size:15px;line-height:1;cursor:pointer;padding:0}\
 @media (max-width:700px){.info{left:60px;right:10px;top:10px;width:auto;max-height:24%;font-size:12px;padding:8px 10px}\
@@ -403,6 +403,14 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   }
 
   function dist2(a, b) { var x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return x * x + y * y + z * z; }
+  function pathIds(p) {   // every note on an answer's path, once (the summary's notes too)
+    var out = [], seen = {};
+    function add(id) { if (!seen[id]) { seen[id] = 1; out.push(id); } }
+    if (!p) return out;
+    ["matched", "linked", "also"].forEach(function (k) { (p[k] || []).forEach(add); });
+    if (p.topic && p.topic.notes) p.topic.notes.forEach(add);
+    return out;
+  }
 
   function sphereSeed() {
     var n = G.nodes.length;
@@ -596,12 +604,17 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     // ids: note ids that answered, best first. fly: move the camera to the first one and light it
     // with the pages it links to (the other answering pages still glow); otherwise light them all
     // with their neighbours and fit the whole cluster in view.
-    v.light = function (ids, fly) {
+    // path (from the server): the notes Emma read on the way to the answer. Then exactly those
+    // light up, the answering ones brightest, and the lines between them are the links she followed.
+    v.light = function (ids, fly, path) {
       v.lit = {};
       var src = ids.map(function (id) { return G.byId[id]; }).filter(Boolean);
+      var onPath = pathIds(path).filter(function (id) { return G.byId[id]; });
+      v.path = onPath.length ? true : false;
+      onPath.forEach(function (id) { v.lit[id] = 1; });
       src.forEach(function (o, k) {
         v.lit[o.id] = 2;
-        if (!fly || k === 0) G.adj[o.id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
+        if (!v.path && (!fly || k === 0)) G.adj[o.id].forEach(function (nb) { if (!v.lit[nb]) v.lit[nb] = 1; });
       });
       v.focus = fly && src[0] ? src[0].id : null;
       v.src = src.map(function (o) { return o.id; });
@@ -614,7 +627,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         var r = 0;
         src.forEach(function (o) { r = Math.max(r, Math.sqrt(dist2(o, c))); });
         var near = [];
-        src.forEach(function (o) { G.adj[o.id].forEach(function (nb) { near.push(Math.sqrt(dist2(G.byId[nb], c))); }); });
+        if (v.path) onPath.forEach(function (id) { if (!v.lit[id] || v.lit[id] < 2) near.push(Math.sqrt(dist2(G.byId[id], c))); });
+        else src.forEach(function (o) { G.adj[o.id].forEach(function (nb) { near.push(Math.sqrt(dist2(G.byId[nb], c))); }); });
         near.sort(function (a, b) { return a - b; });
         // closer in than before (Manj: the dots should show up clearly): one source keeps about
         // half its neighbours in tight view, a cluster keeps its sources and most neighbours
@@ -625,7 +639,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       if (calm) { v.f = { x: v.tf.x, y: v.tf.y, z: v.tf.z }; v.dist = v.tDist; }
     };
 
-    v.reset = function () { v.lit = {}; v.src = []; v.focus = null; v.tf = { x: 0, y: 0, z: 0 }; v.tDist = big ? 3.4 : 2.3; };
+    v.reset = function () { v.lit = {}; v.src = []; v.focus = null; v.path = false; v.tf = { x: 0, y: 0, z: 0 }; v.tDist = big ? 3.4 : 2.3; };
 
     function project() {
       var cy = Math.cos(v.rotY), sy = Math.sin(v.rotY), cx = Math.cos(v.rotX), sx = Math.sin(v.rotX);
@@ -660,7 +674,8 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       G.links.forEach(function (l) {
         var a = v.pts[l[0].i], b = v.pts[l[1].i];
         if (!a.s || !b.s) return;
-        var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
+        // hot: a link the answer travelled (on a path: any line between two notes Emma read)
+        var hot = v.lit[l[0].id] && v.lit[l[1].id] && (v.path || v.lit[l[0].id] === 2 || v.lit[l[1].id] === 2);
         if (hot) { hotLinks.push(l); return; }   // drawn last, on top
         var depth = Math.max(0.25, Math.min(1, 3.2 / ((a.z + b.z) / 2)));
         var alpha = (anyLit ? 0.06 : (big ? 0.2 : 0.3)) * depth + breathe * 0.3;
@@ -671,7 +686,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
       // the answering pages' links light up, in the answering page's colour
       var glow = 0.75 + 0.2 * Math.sin(t / 260);
       hotLinks.forEach(function (l) {
-        var a = v.pts[l[0].i], b = v.pts[l[1].i], from = v.lit[l[0].id] === 2 ? l[0] : l[1];
+        var a = v.pts[l[0].i], b = v.pts[l[1].i], from = v.lit[l[0].id] >= v.lit[l[1].id] ? l[0] : l[1];
         var c = brighter(from.col);
         ctx.lineWidth = (big ? 2.4 : 1.2) * Math.max(1, unit * 0.5);
         ctx.strokeStyle = "rgba(" + c + "," + (0.25 * glow) + ")";
@@ -873,14 +888,26 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   function showCluster(ids) {
     var o = G.byId[ids[0]];
     cardTop("Answer drew on " + ids.length + " notes", o ? o.col : "186,230,253");
-    info.appendChild(el("div", "s d", "The glowing cluster shows them and the pages they link to. Tap one to look closer."));
+    info.appendChild(el("div", "s d", "The glowing path shows the pages Emma read and the links she followed. Tap one to look closer."));
     info.appendChild(chipRow(ids.slice(0, 10)));
     info.classList.add("on");
   }
   function showSource(id) { big.light([id], true); showCard(id, false); }
-  function proveAnswer(ids) {
-    if (ids.length >= CLUSTER_AT) { big.light(ids, false); showCluster(ids); }
-    else { big.light(ids, true); showCard(ids[0], true); }
+  // How Emma found the answer, in one line under the card: the pages that fit the question,
+  // the pages she followed links to, and the summary she used.
+  function pathLine(path) {
+    if (!path) return "";
+    var parts = [], m = (path.matched || []).length, l = (path.linked || []).length;
+    if (m) parts.push(m + " page" + (m > 1 ? "s" : "") + " fit your question");
+    if (l) parts.push("followed links to " + l + " more");
+    if (path.topic && path.topic.title) parts.push("summary: " + path.topic.title);
+    return parts.length ? "How Emma found it: " + parts.join(" \u00b7 ") : "";
+  }
+  function proveAnswer(ids, path) {
+    if (ids.length >= CLUSTER_AT) { big.light(ids, false, path); showCluster(ids); }
+    else { big.light(ids, true, path); showCard(ids[0], true); }
+    var line = pathLine(path);
+    if (line) info.appendChild(el("div", "s d p", line));
   }
 
   /* ------------------------------------------------------------ conversation */
@@ -1450,7 +1477,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
         // the galaxy shows where the answer came from: small talk moves nothing; up to 3 notes:
         // fly to the top one, light it and its neighbours, open its card; 4 or more: light the cluster
         var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
-        if (src.length) proveAnswer(src);
+        if (src.length) proveAnswer(src, j.path);
         else if (res.ok && (j.intent === "not_covered" || j.intent === "appointment")) { big.reset(); hideInfo(); }
         var named = src.filter(function (id) { return G.byId[id].label; });
         add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null,

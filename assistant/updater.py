@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from . import db, notes, webdata
+from . import db, notes, topics, vectors, webdata
 
 _run_lock = threading.Lock()
 progress = {}   # what the running update is doing now, for the admin page
@@ -50,6 +50,13 @@ def run_update(trigger="manual", log=print):
             notes.export_galaxy()
         except Exception as e:   # the galaxy is a view; never fail the update for it
             log(f"Galaxy export failed: {e}")
+        progress.update(step="meaning")
+        try:
+            vectors.refresh(log=log)   # meaning search for new and changed notes
+        except Exception as e:     # word search still works without it
+            log(f"Meaning search update failed: {e}")
+        progress.update(step="summaries")
+        drafted = topics.run(log)   # summaries are extra; they never fail the update
         msg = f"Updated: {stats['pages']} pages read from {len(sites)} site{'s' if len(sites) > 1 else ''}, {added} new notes, {changed} changed"
         if removed:
             msg += f", {removed} removed (gone from the site or spam)"
@@ -57,6 +64,8 @@ def run_update(trigger="manual", log=print):
             msg += f", {stats['spam']} spam pages skipped"
         if stats["errors"]:
             msg += f", {stats['errors']} pages could not be read"
+        if drafted:
+            msg += f", {drafted} topic summar{'y' if drafted == 1 else 'ies'} to review"
         db.execute("UPDATE runs SET status = 'updated', finished_at = ?, pages = ?, notes_added = ?, "
                    "notes_changed = ?, errors = ?, message = ? WHERE id = ?",
                    (db.now(), stats["pages"], added, changed, stats["errors"], msg + ".", run_id))
