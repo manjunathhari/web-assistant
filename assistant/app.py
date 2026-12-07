@@ -27,7 +27,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
-from . import auth, brain, db, notes, questions, topics, updater, vectors, voice
+from . import auth, brain, db, entities, notes, questions, topics, updater, vectors, voice
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
@@ -257,6 +257,7 @@ async def ask(request: Request):
         raise HTTPException(400, "Send JSON like {\"question\": \"...\"}")
     result = answer_question(body, log_unanswered=True)
     result.pop("setup_error", None)   # visitors never see setup details
+    result.pop("facts", None)         # nor the entity graph's AI-read relation lines
     return result
 
 
@@ -377,6 +378,7 @@ CHOICE_FIELDS = {
     "schedule_mode": {"manual", "daily", "weekly"},
     "voice_engine": {"kokoro", "browser"},
     "voice_name": set(voice.VOICES),
+    "entity_graph": {"on", "off"},
 }
 
 
@@ -579,9 +581,10 @@ async def test_ask(request: Request):
     path = result.get("path")
     if path:   # the owner sees the whole path the answer took
         title = lambda i: (notes.get_note(i) or {}).get("title", f"note {i}")
-        result["path_titles"] = {k: [title(i) for i in path[k]] for k in ("matched", "linked", "also")}
+        result["path_titles"] = {k: [title(i) for i in path[k]] for k in ("matched", "linked", "related", "also")}
         result["path_titles"]["matched"] = [f"{title(i)} ({path['by'].get(str(i), '')})" for i in path["matched"]]
         result["path_titles"]["topic"] = path["topic"]["title"] if path["topic"] else ""
+        result["path_titles"]["facts"] = result.pop("facts", [])
     return result
 
 
@@ -601,7 +604,39 @@ def learning(request: Request):
             "topics": [{**t, "notes": note_titles(t["note_ids"])} for t in topics.all_topics()],
             "drafting": topics.is_running() or updater.is_running(),
             "summary_words": topics.word_limit(db.get_settings().get("summary_words")),
-            "last": topics.status.get("last", "")}
+            "last": topics.status.get("last", ""),
+            "entities": {**entities.counts(), "reading": entities.is_running(),
+                         "on": db.get_settings().get("entity_graph", "on") == "on",
+                         "last": entities.status.get("last", ""), "list": entities.top()}}
+
+
+@app.get("/admin/api/entities/{eid}")
+def entity_relations(request: Request, eid: int):
+    require_admin(request)
+    return {"relations": [{"from": r["f"], "kind": entities.KIND_WORDS.get(r["kind"], r["kind"]), "to": r["t"]}
+                          for r in entities.relations_of(eid)],
+            "notes": note_titles([r["note_id"] for r in db.query(
+                "SELECT note_id FROM entity_mentions WHERE entity_id = ? ORDER BY note_id LIMIT 20", (eid,))])}
+
+
+@app.post("/admin/api/entities/read")
+def entities_read(request: Request):
+    """Read more notes for the entity graph now (the rest of a first run, without a site update)."""
+    require_admin(request)
+    if not ai_ready(db.get_settings()):
+        raise HTTPException(400, "Set the AI key in Settings first.")
+    if updater.is_running() or not entities.start():
+        raise HTTPException(409, "Notes are already being read.")
+    return {"ok": True}
+
+
+@app.delete("/admin/api/entities/{eid}")
+def entity_delete(request: Request, eid: int):
+    require_admin(request)
+    if not db.one("SELECT id FROM entities WHERE id = ?", (eid,)):
+        raise HTTPException(404, "Entity not found")
+    entities.block(eid)
+    return {"ok": True}
 
 
 @app.post("/admin/api/questions/{qid}/note")

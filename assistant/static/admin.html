@@ -98,8 +98,9 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
   <section id="learning">
     <div class="card"><h2>How Emma finds an answer</h2>
       <p class="muted" style="margin:0">1. <b>Find</b>: pages that fit the question, by their words (BM25) and by meaning (a small model on this server), merged.
-        2. <b>Follow links</b>: the pages those link to, along the galaxy's lines. 3. <b>Summary</b>: the approved topic summary for those pages, if there is one.
-        4. <b>Answer</b>: the AI answers only from these. 5. <b>Show</b>: the galaxy lights exactly this path. Try it under Test.</p></div>
+        2. <b>Follow links</b>: the pages those link to, along the galaxy's lines. 3. <b>Related</b>: pages about things the entity graph joins to what the question names (a condition and its operation, for example).
+        4. <b>Summary</b>: the approved topic summary for those pages, if there is one.
+        5. <b>Answer</b>: the AI answers only from these. 6. <b>Show</b>: the galaxy lights exactly this path. Try it under Test.</p></div>
     <div class="card"><h2>Questions Emma couldn't answer</h2>
       <p class="muted">Visitors' questions that weren't covered (only the question is kept). Write a note to answer one, and Emma can answer it next time. A question asked again after you wrote its note comes back here.</p>
       <div style="overflow:auto"><table><thead><tr><th>Question</th><th>Asked</th><th>Last asked</th><th></th></tr></thead><tbody id="qRows"></tbody></table></div></div>
@@ -120,6 +121,14 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
         <button class="btn" id="draftTopics">Draft summaries now</button></div>
       <p class="muted" id="topicMsg"></p>
       <div id="topicList"></div></div>
+    <div class="card"><h2>Entity graph</h2>
+      <p class="muted">After each update, the AI reads new and changed notes and lists the things they talk about (conditions, operations, tests, symptoms, recovery, places) and how they relate, for example "gallstones is treated by keyhole gallbladder removal". When a question names one of these, Emma also reads the pages about the things next to it. Visitors never see this list. Delete a wrong entity and it stays deleted.</p>
+      <p class="muted" id="entMsg"></p>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="entOn" style="width:auto"> Read notes after each update</label>
+        <button class="btn" id="entRead">Read more now</button>
+        <input id="entFilter" placeholder="Filter entities" style="max-width:220px"></div>
+      <div style="overflow:auto;max-height:480px;margin-top:10px"><table><thead><tr><th>Entity</th><th>Type</th><th>Pages</th><th>Links</th><th></th></tr></thead><tbody id="entRows"></tbody></table></div></div>
   </section>
 
   <section id="uploads">
@@ -463,6 +472,8 @@ function pathText(p) {
   const parts = [];
   if (p.matched.length) parts.push("1. Found: " + p.matched.join(", "));
   if (p.linked.length) parts.push("2. Followed links to: " + p.linked.join(", "));
+  if (p.related?.length) parts.push("Related (entity graph): " + p.related.join(", ") +
+    (p.facts?.length ? " because " + p.facts.join("; ") : ""));
   if (p.also.length) parts.push("Also read: " + p.also.join(", "));
   if (p.topic) parts.push("3. Summary: " + p.topic);
   return parts.join(" · ");
@@ -486,8 +497,9 @@ async function loadLearning() {
   $("topicMsg").textContent = j.drafting ? "Drafting… this takes a few seconds per summary." : j.last;
   $("topicList").replaceChildren(...j.topics.map(topicCard));
   if (!j.topics.length) $("topicList").append(el("p", {class: "muted"}, "No summaries yet. Press \"Draft summaries now\" (it needs the AI key) or run an update."));
+  showEntities(j.entities);
   clearTimeout(learnTimer);
-  if (j.drafting) learnTimer = setTimeout(() => { if ($("learning").classList.contains("on")) loadLearning(); }, 3000);
+  if (j.drafting || j.entities.reading) learnTimer = setTimeout(() => { if ($("learning").classList.contains("on")) loadLearning(); }, 3000);
 }
 function topicCard(t) {
   const title = el("input", {value: t.title}), body = el("textarea", {});
@@ -511,6 +523,48 @@ function topicCard(t) {
       el("button", {class: "btn red", onclick: async () => { if (!confirm("Delete this summary?")) return;
         await api("topics/" + t.id, {method: "DELETE"}); loadLearning(); }}, "Delete")));
 }
+let entList = [];
+function showEntities(e) {
+  entList = e.list;
+  $("entOn").checked = e.on;
+  $("entRead").disabled = e.reading || !e.unread;
+  $("entMsg").textContent = e.reading ? "Reading notes… (a few at a time)" :
+    `${e.entities} entities and ${e.relations} relations from ${e.notes - e.unread} of ${e.notes} notes.` +
+    (e.unread ? ` ${e.unread} notes not read yet (up to 160 are read per run).` : "") + (e.last ? " " + e.last : "");
+  entRows();
+}
+function entRows() {
+  const f = $("entFilter").value.trim().toLowerCase();
+  const rows = entList.filter(x => !f || x.name.toLowerCase().includes(f) || x.type.includes(f)).slice(0, 200);
+  $("entRows").replaceChildren(...rows.map(x => {
+    const more = el("tr", {style: "display:none"}, el("td", {colspan: 5, class: "muted"}));
+    const row = el("tr", {}, el("td", {}, el("a", {href: "#", onclick: async (ev) => {
+        ev.preventDefault();
+        if (more.style.display !== "none") { more.style.display = "none"; return; }
+        const d = await api("entities/" + x.id);
+        more.firstChild.replaceChildren(
+          d.relations.length ? el("div", {}, ...d.relations.map(r => el("div", {}, r.from + " " + r.kind + " " + r.to))) : "No relations.",
+          el("div", {style: "margin-top:4px"}, "Pages: ", ...d.notes.flatMap((n, i) => [i ? ", " : "",
+            el("a", {href: "#", onclick: (e2) => { e2.preventDefault(); show("notesTab"); openNote(n.id); }}, n.title)])));
+        more.style.display = "";
+      }}, x.name)), el("td", {}, x.type.replace("_", " ")), el("td", {}, x.notes), el("td", {}, x.relations),
+      el("td", {}, el("button", {class: "btn red", onclick: async () => {
+        if (!confirm("Delete \"" + x.name + "\" from the entity graph? It won't be added again.")) return;
+        await api("entities/" + x.id, {method: "DELETE"}); loadLearning(); }}, "Delete")));
+    return [row, more];
+  }).flat());
+  if (!rows.length) $("entRows").append(el("tr", {}, el("td", {colspan: 5, class: "muted"},
+    entList.length ? "No entity matches." : "Nothing yet. Press \"Read more now\" (it needs the AI key) or run an update.")));
+}
+$("entFilter").oninput = entRows;
+$("entOn").onchange = async () => {
+  try { await api("settings", {method: "POST", body: {entity_graph: $("entOn").checked ? "on" : "off"}}); toast("Saved"); }
+  catch (e) { toast(e.message); }
+};
+$("entRead").onclick = async () => {
+  try { await api("entities/read", {method: "POST"}); toast("Reading notes"); loadLearning(); }
+  catch (e) { toast(e.message); }
+};
 $("askDraft").onclick = async () => {
   const topic = $("askTopic").value.trim();
   if (!topic) { $("askMsg").textContent = "Type a topic first."; return; }

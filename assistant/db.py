@@ -164,7 +164,8 @@ DEFAULT_SETTINGS = {
     "schedule_weekday": "0",          # 0 = Monday
     "schedule_set_at": "0",           # when the schedule was last saved (no catch-up before this)
     "max_pages": "300",
-    "summary_words": "100",           # length of the topic summaries the AI drafts after an update
+    "summary_words": "100",
+    "entity_graph": "on",             # on | off: after an update the AI reads notes for the entity graph           # length of the topic summaries the AI drafts after an update
     "secret_key": "",
 }
 SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key",
@@ -187,6 +188,8 @@ def connect(path=None):
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        from .entities import SCHEMA_SQL as ENTITY_SCHEMA   # the entity graph's own tables
+        _conn.executescript(ENTITY_SCHEMA)
         add_missing_columns(_conn)
         _conn.commit()
         try:
