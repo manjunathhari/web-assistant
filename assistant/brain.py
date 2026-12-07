@@ -229,11 +229,12 @@ def find_path(question, history=()):
 
 def path_ids(path):
     """The path as the orb's galaxy lights it: ids only, never note text."""
+    from . import topics
     t = path.get("topic")
     return {"matched": [n["id"] for n in path["matched"]], "linked": [n["id"] for n in path["linked"]],
             "also": [n["id"] for n in path["also"]],
             "by": {str(n["id"]): path["by"].get(n["id"], "") for n in path["matched"]},   # words, meaning or both
-            "topic": {"title": t["title"], "notes": t["note_ids"]} if t else None}
+            "topic": {"title": t["title"], "notes": t["note_ids"], "node": topics.node_id(t["id"])} if t else None}
 
 
 def best_passages(body, question, limit=NOTE_CHARS, size=1200):

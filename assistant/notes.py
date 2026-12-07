@@ -181,6 +181,15 @@ def export_galaxy(notes_dir=NOTES_DIR):
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, safe_filename(r["title"], r["id"])), "w", encoding="utf-8") as f:
             f.write(f"# {r['title']}\n\n{r['body']}\n")
+    # approved topic summaries are notes of their own in the galaxy, linked to the pages they cover
+    from . import topics
+    titles = {r["id"]: r["title"] for r in rows}
+    for t in topics.approved():
+        folder = os.path.join(tmp, "summaries")
+        os.makedirs(folder, exist_ok=True)
+        covers = "\n".join(f"- [[{titles[i]}]]" for i in t["note_ids"] if i in titles)
+        with open(os.path.join(folder, safe_filename(t["title"], f"summary {t['id']}")), "w", encoding="utf-8") as f:
+            f.write(f"# {t['title']}\n\n{t['body']}\n\nWritten from:\n{covers}\n")
     os.makedirs(tmp, exist_ok=True)
     shutil.rmtree(notes_dir, ignore_errors=True)
     os.replace(tmp, notes_dir)
@@ -292,6 +301,21 @@ def public_graph():
     }
     _graph_cache.update(key=key, graph=graph)
     return graph
+
+
+def orb_graph():
+    """public_graph() plus one dot for each topic summary the owner approved, joined to the
+    notes it was written from. Only its title is shown. (Link-following in brain.find_path
+    uses the plain graph, so a summary dot is never mistaken for a page.)"""
+    from . import topics
+    g = public_graph()
+    have = {n["id"] for n in g["nodes"]}
+    nodes, links = list(g["nodes"]), list(g["links"])
+    for t in topics.approved():
+        nid = topics.node_id(t["id"])
+        nodes.append({"id": nid, "label": t["title"][:80], "group": "summary", "site": "", "url": ""})
+        links += [{"source": i, "target": nid} for i in t["note_ids"] if i in have]
+    return {**g, "nodes": nodes, "links": links}
 
 
 def adjacency():

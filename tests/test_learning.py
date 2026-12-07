@@ -1,5 +1,6 @@
 """Emma's defined answer path, topic summaries, and the unanswered-questions list."""
 import json
+import os
 import re
 
 import pytest
@@ -267,3 +268,67 @@ def test_the_home_page_is_not_followed_or_summarised(fresh_db):
     assert home not in [n["id"] for n in p["linked"]]
     assert all(home not in g for g in topics.groups())
     assert any({ids["stones"], ids["lap"], ids["robot"]} <= set(g) for g in topics.groups())
+
+
+def test_owner_asks_for_a_summary_on_a_topic_with_a_length(client, monkeypatch):
+    db.set_settings({"anthropic_api_key": "k"})
+    ids = gallbladder_site()
+    seen = {}
+
+    def fake(s, system, hist, user, schema=brain.ANSWER_SCHEMA):
+        seen.update(system=system, user=user)
+        return {"title": "Gallbladder recovery", "summary": "After keyhole or robotic gallbladder removal most "
+                "people go home the next day and are back at work within two weeks.", "gap": "When can I drive?"}
+    monkeypatch.setitem(brain.PROVIDERS, "anthropic", fake)
+    login(client)
+    r = client.post("/admin/api/topics/ask", json={"topic": "recovery after gallbladder removal", "words": 60}, headers=H)
+    assert r.status_code == 200, r.text
+    t = topics.get(r.json()["id"])
+    assert t["status"] == "draft" and t["prompt"] == "recovery after gallbladder removal" and t["words"] == 60
+    assert ids["lap"] in t["note_ids"] and ids["knee"] not in t["note_ids"]
+    assert "about 60 words" in seen["system"] and "Synthesise, don't stitch" in seen["system"]
+    assert '"recovery after gallbladder removal"' in seen["user"]
+    assert client.post("/admin/api/topics/ask", json={"topic": "zebra"}, headers=H).status_code == 400   # nothing on it
+    assert topics.word_limit(5000) == topics.MAX_WORDS and topics.word_limit("x") == 100
+
+    # an update keeps an asked-for summary on its own topic, and redrafts it on that topic if its pages change
+    notes.edit_note(ids["lap"], "Laparoscopic gallbladder removal", "Changed: gallbladder removal through small cuts.")
+    seen.clear()
+    topics.draft_all(log=lambda *_: None)
+    assert topics.get(t["id"])["prompt"] == "recovery after gallbladder removal"
+
+
+def test_approved_summaries_are_their_own_point_in_the_galaxy(client, monkeypatch, tmp_path):
+    ids = gallbladder_site()
+    tid = db.execute("INSERT INTO topics(title, body, note_ids, status, updated_at) VALUES('Gallbladder surgery', "
+                     "'Secret summary body text', ?, 'draft', 0)", (json.dumps([ids["stones"], ids["lap"]]),))
+    node = topics.node_id(tid)
+    assert node not in {n["id"] for n in client.get("/api/graph").json()["nodes"]}   # drafts aren't shown
+    login(client)
+    client.post(f"/admin/api/topics/{tid}/approve", json={"approved": True}, headers=H)
+    g = client.get("/api/graph").json()
+    dot = [n for n in g["nodes"] if n["id"] == node][0]
+    assert dot["group"] == "summary" and dot["label"] == "Gallbladder surgery"
+    assert {(l["source"], l["target"]) for l in g["links"] if node in (l["source"], l["target"])} == \
+        {(ids["stones"], node), (ids["lap"], node)}
+    assert "Secret summary body" not in json.dumps(g)          # title only
+    assert node not in notes.adjacency()                         # Emma's link-following never lands on it
+    # an answer that uses it lights its dot
+    assert brain.path_ids(brain.find_path("gallbladder removal gallstones"))["topic"]["node"] == node
+    # and the admin Knowledge Galaxy gets it as a note of its own
+    notes.export_galaxy()
+    files = os.listdir(os.path.join(notes.NOTES_DIR, "summaries"))
+    assert len(files) == 1 and "Gallbladder surgery" in files[0]
+
+
+def test_old_databases_get_the_new_topic_columns(tmp_path):
+    import sqlite3
+    path = str(tmp_path / "old.db")
+    c = sqlite3.connect(path)
+    c.execute("CREATE TABLE topics (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, gap TEXT NOT NULL DEFAULT '', "
+              "note_ids TEXT NOT NULL, fingerprint TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft', "
+              "edited INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL)")
+    c.commit(); c.close()
+    db.connect(path)
+    cols = {r["name"] for r in db.query("PRAGMA table_info(topics)")}
+    assert {"prompt", "words"} <= cols

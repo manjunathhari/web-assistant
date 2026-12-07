@@ -143,7 +143,7 @@ def public_config():
 
 @app.get("/api/graph")
 def public_graph():
-    return JSONResponse(notes.public_graph(), headers={"Cache-Control": "public, max-age=300"})
+    return JSONResponse(notes.orb_graph(), headers={"Cache-Control": "public, max-age=300"})
 
 
 def rate_limited(ip, hits=_ask_hits, per_minute=ASK_PER_MINUTE):
@@ -428,6 +428,8 @@ async def save_settings(request: Request):
             raise HTTPException(400, f"Unknown value for {k}.")
         elif k == "voice_speed" and not voice.valid_speed(v):
             raise HTTPException(400, f"Voice speed must be a number from {voice.MIN_SPEED} to {voice.MAX_SPEED}.")
+        elif k == "summary_words":
+            v = str(topics.word_limit(v))
         elif len(v) > (6000 if k == "assistant_instructions" else 2000):
             raise HTTPException(400, f"{k} is too long.")
         values[k] = v
@@ -598,6 +600,7 @@ def learning(request: Request):
     return {"questions": questions.open_questions(),
             "topics": [{**t, "notes": note_titles(t["note_ids"])} for t in topics.all_topics()],
             "drafting": topics.is_running() or updater.is_running(),
+            "summary_words": topics.word_limit(db.get_settings().get("summary_words")),
             "last": topics.status.get("last", "")}
 
 
@@ -639,12 +642,36 @@ def topic_or_404(topic_id):
     return t
 
 
+@app.post("/admin/api/topics/ask")
+async def topics_ask(request: Request):
+    """The owner names a topic and a length; the AI drafts a summary on it for review."""
+    require_admin(request)
+    if not ai_ready(db.get_settings()):
+        raise HTTPException(400, "Set the AI key in Settings first.")
+    b = await request.json()
+    try:
+        tid = await run_in_threadpool(topics.ask, b.get("topic", ""), b.get("words", 0))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except brain.BrainError as e:
+        raise HTTPException(502, str(e))
+    return {"id": tid}
+
+
+def rebuild_galaxy_quietly():
+    try:
+        notes.export_galaxy()   # approved summaries are part of the admin galaxy too
+    except Exception as e:
+        print(f"[assistant] galaxy export failed: {e}", flush=True)
+
+
 @app.post("/admin/api/topics/{topic_id}/approve")
 async def topic_approve(request: Request, topic_id: int):
     require_admin(request)
     topic_or_404(topic_id)
     b = await request.json()
     topics.approve(topic_id, bool(b.get("approved", True)))
+    rebuild_galaxy_quietly()
     return {"ok": True}
 
 
@@ -662,6 +689,7 @@ def topic_delete(request: Request, topic_id: int):
     require_admin(request)
     topic_or_404(topic_id)
     topics.delete(topic_id)
+    rebuild_galaxy_quietly()
     return {"ok": True}
 
 
