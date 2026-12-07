@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS topics (               -- AI-drafted overviews of a g
     fingerprint TEXT NOT NULL DEFAULT '',       -- those notes' ids and update times when written
     status      TEXT NOT NULL DEFAULT 'draft',  -- draft | approved (only approved ones reach the AI)
     edited      INTEGER NOT NULL DEFAULT 0,     -- owner edited it: updates won't rewrite it
+    prompt      TEXT NOT NULL DEFAULT '',       -- the topic the owner asked for ('' = found by itself)
+    words       INTEGER NOT NULL DEFAULT 0,     -- the length the owner asked for (0 = the default)
     updated_at  REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS questions (            -- visitor questions Emma couldn't answer
@@ -162,6 +164,7 @@ DEFAULT_SETTINGS = {
     "schedule_weekday": "0",          # 0 = Monday
     "schedule_set_at": "0",           # when the schedule was last saved (no catch-up before this)
     "max_pages": "300",
+    "summary_words": "100",           # length of the topic summaries the AI drafts after an update
     "secret_key": "",
 }
 SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key",
@@ -184,12 +187,23 @@ def connect(path=None):
         _conn.row_factory = sqlite3.Row
         _conn.execute("PRAGMA journal_mode=WAL")
         _conn.executescript(SCHEMA)
+        add_missing_columns(_conn)
         _conn.commit()
         try:
             os.chmod(DB_PATH, 0o600)   # only the server's user may read the database
         except OSError:
             pass
         return _conn
+
+
+# Columns added after a table first shipped: (table, column, definition)
+LATER_COLUMNS = [("topics", "prompt", "TEXT NOT NULL DEFAULT ''"), ("topics", "words", "INTEGER NOT NULL DEFAULT 0")]
+
+
+def add_missing_columns(c):
+    for table, col, definition in LATER_COLUMNS:
+        if col not in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {definition}")
 
 
 def conn():

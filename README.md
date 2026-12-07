@@ -86,7 +86,7 @@ Every question takes the same five steps (`brain.find_path`), and the galaxy lig
 4. **Answer**: the AI gets the notes labelled with how each was found, and answers only from them.
 5. **Show**: the answer carries the path (note ids only), and the galaxy lights those notes and the links between them.
 
-**Topic summaries** follow the "knowledge reflection" idea: after each update (or "Draft summaries now" under Learning), the AI drafts a 3 to 5 sentence overview of each group of linked notes that share their words, plus one question those pages don't answer (shown only to the owner). A summary is used only after the owner approves it. If its pages change, it goes back to draft; one the owner edited is never rewritten.
+**Topic summaries** follow the "knowledge reflection" idea: the AI reads a group of pages together and explains their topic as one connected whole in plain words (not page by page), plus one question those pages don't answer (shown only to the owner). They are drafted after each update for each group of linked notes that share their words, and the owner can also ask for one under Learning by typing a topic and a length (30 to 400 words). A summary is used only after the owner approves it; it then becomes its own green point in the galaxy, joined to the pages it was written from, and lights up when an answer uses it. If its pages change, it goes back to draft; one the owner edited is never rewritten.
 
 **Meaning search** runs inside the server's Docker image (the model is baked in, about 130 MB; nothing leaves the server). Without fastembed installed (the Windows .exe, plain dev setups), or with `MEANING_SEARCH=off`, Emma finds notes by their words alone.
 

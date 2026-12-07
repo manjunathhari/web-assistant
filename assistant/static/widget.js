@@ -194,6 +194,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   // ice blue (as before), a deeper blue, warm gold, then rose and teal. Uploaded files: lavender.
   var SITE_COLOURS = ["186,230,253", "96,165,250", "252,211,77", "251,164,175", "94,234,212"];
   var FILE_COLOUR = "196,181,253";
+  var SUMMARY_COLOUR = "134,239,172";   // a topic summary the clinic approved: soft green
 
   /* ------------------------------------------------------------ deep space behind the galaxy */
   // A quiet backdrop for the full-page galaxy only: far stars, a few faint nebulae, and some
@@ -345,6 +346,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   }
   function colourOf(o) {
     if (o.group === "files") return FILE_COLOUR;
+    if (o.group === "summary") return SUMMARY_COLOUR;
     return SITE_COLOURS[(o.si || 0) % SITE_COLOURS.length];
   }
   function brighter(c) {   // the same colour, closer to white, for a dot that answered
@@ -375,12 +377,14 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     });
     if (!links.length && nodes[0] && nodes[0].id < 0) placeholderLinks();
     layout();
-    showKey(sites, nodes.some(function (n) { return n.group === "files"; }));
+    showKey(sites, nodes.some(function (n) { return n.group === "files"; }),
+            nodes.some(function (n) { return n.group === "summary"; }));
   }
 
-  function showKey(sites, files) {   // a small colour key in the full-page galaxy
+  function showKey(sites, files, summaries) {   // a small colour key in the full-page galaxy
     var key = $(".key"), rows = sites.map(function (h, i) { return [h, SITE_COLOURS[i % SITE_COLOURS.length]]; });
     if (files) rows.push(["Documents", FILE_COLOUR]);
+    if (summaries) rows.push(["Summaries", SUMMARY_COLOUR]);
     key.textContent = "";
     if (rows.length < 2) return;   // one site needs no key
     rows.forEach(function (r) {
@@ -409,6 +413,7 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     if (!p) return out;
     ["matched", "linked", "also"].forEach(function (k) { (p[k] || []).forEach(add); });
     if (p.topic && p.topic.notes) p.topic.notes.forEach(add);
+    if (p.topic && p.topic.node) add(p.topic.node);   // the summary's own dot
     return out;
   }
 
@@ -870,9 +875,11 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
   function showCard(id, used) {   // used: true when an answer came from this note
     var o = G.byId[id];
     if (!o) return hideInfo();
-    cardTop(used ? "Answer came from" : (o.group === "files" ? "Document" : "Page"), o.col);
+    var summary = o.group === "summary";
+    cardTop(used ? "Answer came from" : (o.group === "files" ? "Document" : summary ? "Summary" : "Page"), o.col);
     info.appendChild(el("div", "t", o.label || "An uploaded document"));
-    info.appendChild(el("div", "s", o.group === "files" ? "From a document the clinic added" : o.site));
+    info.appendChild(el("div", "s", o.group === "files" ? "From a document the clinic added"
+      : summary ? "An overview the clinic checked, written from the pages below" : o.site));
     if (o.url) {
       var a = el("a", "go", "Open this page \u2197");
       a.href = o.url; a.target = "_blank"; a.rel = "noopener";

@@ -104,8 +104,21 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <p class="muted">Visitors' questions that weren't covered (only the question is kept). Write a note to answer one, and Emma can answer it next time. A question asked again after you wrote its note comes back here.</p>
       <div style="overflow:auto"><table><thead><tr><th>Question</th><th>Asked</th><th>Last asked</th><th></th></tr></thead><tbody id="qRows"></tbody></table></div></div>
     <div class="card"><h2>Topic summaries</h2>
-      <p class="muted">After each update the AI drafts a short overview of each group of linked pages that share a topic. Emma only uses a summary after you approve it. Each one also names a question its pages don't answer (only you see that line).</p>
-      <button class="btn" id="draftTopics">Draft summaries now</button> <span class="muted" id="topicMsg"></span>
+      <p class="muted">Emma only uses a summary after you approve it. An approved summary becomes its own point in the galaxy, joined to the pages it was written from, and lights up when an answer uses it. Each summary also names a question its pages don't answer (only you see that line).</p>
+      <h3 style="font-size:14px;margin:14px 0 0">Ask for a summary on a topic</h3>
+      <div class="row" style="grid-template-columns:1fr 160px auto;align-items:end">
+        <div><label for="askTopic">Topic</label><input id="askTopic" maxlength="200" placeholder="e.g. Recovery after gallbladder surgery"></div>
+        <div><label for="askWords">Words (30 to 400)</label><input id="askWords" type="number" min="30" max="400" step="10"></div>
+        <div><button class="btn" id="askDraft" style="margin-top:8px">Draft this summary</button></div>
+      </div>
+      <p class="muted" id="askMsg" style="margin:6px 0 0">Emma reads the pages she would use to answer a question on this topic, then writes the summary as a draft below.</p>
+      <h3 style="font-size:14px;margin:18px 0 0">Summaries found by themselves</h3>
+      <p class="muted" style="margin:4px 0 8px">After each update, the AI also drafts a summary for each group of linked pages that share a topic.</p>
+      <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+        <div><label for="summaryWords">Words per summary</label><input id="summaryWords" type="number" min="30" max="400" step="10" style="width:140px"></div>
+        <button class="btn ghost" id="saveWords">Save length</button>
+        <button class="btn" id="draftTopics">Draft summaries now</button></div>
+      <p class="muted" id="topicMsg"></p>
       <div id="topicList"></div></div>
   </section>
 
@@ -468,6 +481,8 @@ async function loadLearning() {
       el("button", {class: "btn ghost", onclick: async () => { await api("questions/" + q.id + "/dismiss", {method: "POST"}); loadLearning(); }}, "Dismiss")))));
   if (!j.questions.length) $("qRows").append(el("tr", {}, el("td", {colspan: 4, class: "muted"}, "Nothing yet. Questions Emma can't answer will show here.")));
   $("draftTopics").disabled = j.drafting;
+  if (document.activeElement !== $("summaryWords")) $("summaryWords").value = j.summary_words;
+  if (!$("askWords").value) $("askWords").value = j.summary_words;
   $("topicMsg").textContent = j.drafting ? "Drafting… this takes a few seconds per summary." : j.last;
   $("topicList").replaceChildren(...j.topics.map(topicCard));
   if (!j.topics.length) $("topicList").append(el("p", {class: "muted"}, "No summaries yet. Press \"Draft summaries now\" (it needs the AI key) or run an update."));
@@ -479,8 +494,9 @@ function topicCard(t) {
   body.value = t.body;
   const approved = t.status === "approved";
   return el("div", {class: "topic"},
-    el("div", {}, el("span", {class: "tag " + t.status}, approved ? "approved, Emma uses it" : "draft, not used yet"),
-      t.edited ? el("span", {class: "tag", style: "margin-left:6px"}, "edited by you") : ""),
+    el("div", {}, el("span", {class: "tag " + t.status}, approved ? "approved, in the galaxy, Emma uses it" : "draft, not used yet"),
+      t.edited ? el("span", {class: "tag", style: "margin-left:6px"}, "edited by you") : "",
+      t.prompt ? el("span", {class: "muted", style: "margin-left:8px"}, "You asked for: " + t.prompt + " · about " + t.words + " words") : ""),
     el("label", {}, "Title"), title, el("label", {}, "Summary"), body,
     t.gap ? el("div", {class: "gap"}, "Not covered by these pages: " + t.gap) : "",
     el("div", {class: "muted", style: "margin-top:6px"}, "Written from: ", ...t.notes.flatMap((n, i) => [i ? ", " : "",
@@ -495,6 +511,21 @@ function topicCard(t) {
       el("button", {class: "btn red", onclick: async () => { if (!confirm("Delete this summary?")) return;
         await api("topics/" + t.id, {method: "DELETE"}); loadLearning(); }}, "Delete")));
 }
+$("askDraft").onclick = async () => {
+  const topic = $("askTopic").value.trim();
+  if (!topic) { $("askMsg").textContent = "Type a topic first."; return; }
+  $("askDraft").disabled = true; $("askMsg").textContent = "Emma is reading the pages and writing… (a few seconds)";
+  try {
+    await api("topics/ask", {method: "POST", body: {topic, words: +$("askWords").value || 0}});
+    $("askTopic").value = ""; $("askMsg").textContent = "✓ Drafted. Read it below, edit if needed, then approve it.";
+    await loadLearning();
+  } catch (e) { $("askMsg").textContent = "✗ " + e.message; }
+  $("askDraft").disabled = false;
+};
+$("saveWords").onclick = async () => {
+  try { await api("settings", {method: "POST", body: {summary_words: $("summaryWords").value}}); toast("Saved"); loadLearning(); }
+  catch (e) { toast(e.message); }
+};
 $("draftTopics").onclick = async () => {
   try { await api("topics/draft", {method: "POST"}); toast("Drafting summaries"); loadLearning(); }
   catch (e) { toast(e.message); }

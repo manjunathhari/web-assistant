@@ -37,13 +37,43 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
-SYSTEM = """You write short overviews for a website's voice assistant. You are given a group of \
-related pages from the website. Use ONLY what the pages say: no outside knowledge, no guessing, \
-no advice the pages don't give.
-- title: 3 to 6 words naming the topic the pages share.
-- summary: 3 to 5 plain sentences on what the pages cover together, how they connect, and the \
-key facts they share. Every fact must be stated in the pages. No markdown or lists.
-- gap: one question a visitor might ask about this topic that the pages do not answer."""
+# Synthesis, not a patchwork: like the article's "reflection" (what's new, how it connects, what
+# gap remains), the AI reads the pages together and explains the topic as one whole.
+SYSTEM = """You help a website's voice assistant understand a topic across several of the \
+website's pages. Read all the pages first, then explain {about} as ONE connected explanation \
+in your own plain words, the way a good clinic nurse would explain it to a patient.
+
+How to write the summary (about {words} words):
+- Synthesise, don't stitch. Never go page by page, never copy sentences from the pages, and never \
+say "this page" or "the website says".
+- Join the facts into a story that answers what it is, why it matters, what the options are and \
+how they differ, and what to expect afterwards, as far as the pages cover each.
+- Where pages agree, say it once. Where they add to each other, combine them. Where they differ \
+(for example two ways of doing an operation), say how.
+- Leave out menus, contact details, slogans and anything off the topic.
+- Use ONLY facts the pages state: no outside knowledge, no guessing, no advice the pages don't \
+give. If the pages say little, write less rather than pad. Plain sentences, no markdown or lists.
+
+title: 3 to 6 words naming {what}.
+gap: one question a visitor would likely ask about this topic that the pages do not answer."""
+MIN_WORDS, MAX_WORDS = 30, 400
+ASK_NOTES = 8            # pages read for a topic the owner asks for at most
+
+
+def word_limit(words):
+    try:
+        w = int(words)
+    except (TypeError, ValueError):
+        w = int(db.DEFAULT_SETTINGS["summary_words"])
+    return max(MIN_WORDS, min(MAX_WORDS, w))
+
+
+def system_for(prompt="", words=0):
+    words = word_limit(words or db.get_settings().get("summary_words"))
+    if prompt:
+        return SYSTEM.format(what="this topic", words=words,
+                             about=f'the topic the website owner asked for, "{prompt}"')
+    return SYSTEM.format(what="the topic the pages share", words=words, about="the one topic these pages share")
 
 _lock = threading.Lock()
 status = {}   # what the running draft job is doing, for the admin page
@@ -89,9 +119,12 @@ def groups():
     return out
 
 
+PROMPT_VERSION = "2"     # bump when SYSTEM changes, so unedited summaries are redrafted with it
+
+
 def fingerprint(ids):
     rows = db.query(f"SELECT id, updated_at FROM notes WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)
-    return hashlib.sha1(json.dumps([(r["id"], r["updated_at"]) for r in rows]).encode()).hexdigest()
+    return hashlib.sha1(json.dumps([PROMPT_VERSION] + [(r["id"], r["updated_at"]) for r in rows]).encode()).hexdigest()
 
 
 def overlap(a, b):
@@ -109,12 +142,14 @@ def get(topic_id):
     return {**t, "note_ids": json.loads(t["note_ids"])} if t else None
 
 
-def draft_one(s, ids):
+def draft_one(s, ids, prompt="", words=0):
     from . import brain
     rows = db.query(f"SELECT id, title, body FROM notes WHERE id IN ({','.join('?' * len(ids))}) ORDER BY id", ids)
-    pages = "\n\n".join(f'<page title="{html.escape(r["title"])}">\n{r["body"][:PAGE_CHARS].strip()}\n</page>' for r in rows)
-    out = brain.write(s, SYSTEM, f"<pages>\n{pages}\n</pages>\n\nWrite the title, summary and gap.", SCHEMA)
-    title, body = str(out.get("title", "")).strip()[:120], str(out.get("summary", "")).strip()[:2000]
+    text = (lambda b: brain.best_passages(b, prompt, limit=PAGE_CHARS)) if prompt else (lambda b: b[:PAGE_CHARS])
+    pages = "\n\n".join(f'<page title="{html.escape(r["title"])}">\n{text(r["body"]).strip()}\n</page>' for r in rows)
+    ask = f'Explain "{prompt}" from these pages.' if prompt else "Explain the topic these pages share."
+    out = brain.write(s, system_for(prompt, words), f"<pages>\n{pages}\n</pages>\n\n{ask} Write the title, summary and gap.", SCHEMA)
+    title, body = str(out.get("title", "")).strip()[:120], str(out.get("summary", "")).strip()[:4000]
     if not title or len(body) < 40:   # a refusal or an empty reply: skip this group
         return None
     return {"title": title, "body": body, "gap": str(out.get("gap", "")).strip()[:400]}
@@ -140,7 +175,23 @@ def draft_all(log=print, limit=MAX_NEW):
         return 0
     prune()
     made = 0
-    existing = all_topics()
+    everything = all_topics()
+    existing = [t for t in everything if not t["prompt"]]   # topics the owner asked for keep their own pages
+    for t in everything:   # an asked-for topic whose pages changed is redrafted on the same topic
+        if not t["prompt"] or t["edited"] or made >= limit or not t["note_ids"]:
+            continue
+        fp = fingerprint(t["note_ids"])
+        if fp == t["fingerprint"]:
+            continue
+        try:
+            new = draft_one(s, t["note_ids"], t["prompt"], t["words"])
+        except Exception as e:
+            log(f"Topic summary failed: {e}")
+            return made
+        if new:
+            db.execute("UPDATE topics SET body = ?, gap = ?, fingerprint = ?, status = 'draft', updated_at = ? WHERE id = ?",
+                       (new["body"], new["gap"], fp, db.now(), t["id"]))
+            made += 1
     for ids in groups():
         if made >= limit:
             break
@@ -202,6 +253,26 @@ def start():
     return True
 
 
+def ask(topic, words=0):
+    """Draft a summary on a topic the owner names, from the notes Emma would read for it.
+    Returns the new topic's id; raises ValueError if no notes fit the topic."""
+    from . import brain
+    topic = " ".join(str(topic or "").split())[:200]
+    if len(topic) < 3:
+        raise ValueError("Type a topic first.")
+    path = brain.find_path(topic)
+    ids = sorted({n["id"] for k in ("matched", "linked", "also") for n in path[k]})[:ASK_NOTES]
+    if not ids:
+        raise ValueError("No pages or notes mention that topic yet, so there is nothing to summarise.")
+    words = word_limit(words)
+    new = draft_one(db.get_settings(), ids, topic, words)
+    if not new:
+        raise ValueError("The AI didn't write a summary for that topic. Try wording it differently.")
+    return db.execute("INSERT INTO topics(title, body, gap, note_ids, fingerprint, status, prompt, words, updated_at) "
+                      "VALUES(?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
+                      (new["title"], new["body"], new["gap"], json.dumps(ids), fingerprint(ids), topic, words, db.now()))
+
+
 # ---------------------------------------------------------------- owner review
 def approve(topic_id, approved=True):
     db.execute("UPDATE topics SET status = ? WHERE id = ?", ("approved" if approved else "draft", topic_id))
@@ -209,11 +280,24 @@ def approve(topic_id, approved=True):
 
 def edit(topic_id, title, body):
     db.execute("UPDATE topics SET title = ?, body = ?, edited = 1, updated_at = ? WHERE id = ?",
-               ((title or "").strip()[:120] or "Untitled", (body or "").strip()[:2000], db.now(), topic_id))
+               ((title or "").strip()[:120] or "Untitled", (body or "").strip()[:4000], db.now(), topic_id))
 
 
 def delete(topic_id):
     db.execute("DELETE FROM topics WHERE id = ?", (topic_id,))
+
+
+# ---------------------------------------------------------------- the galaxy
+NODE_BASE = 10_000_000   # a summary's dot id in the galaxy: this plus its topic id (never a note id)
+
+
+def node_id(topic_id):
+    return NODE_BASE + topic_id
+
+
+def approved():
+    return [{**t, "note_ids": json.loads(t["note_ids"])} for t in
+            db.query("SELECT id, title, body, note_ids FROM topics WHERE status = 'approved' ORDER BY id")]
 
 
 # ---------------------------------------------------------------- answering
