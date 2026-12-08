@@ -145,7 +145,7 @@ DEFAULT_SETTINGS = {
     "local_user": "",                 # set with local_api_key for basic auth (Ollama behind Traefik)
     "local_api_key": "",              # password or bearer token; blank when Ollama is on a private network
     "local_thinking": "off",          # off | on | default (Qwen3 thinking slows answers a lot on a CPU)
-    "local_notes": "4",               # notes sent per answer (each cut to 1500 characters)
+    "local_notes": "3",               # notes sent per answer (each cut to 900 characters)
     # What visitors hear
     "assistant_name": "Emma",
     "greeting": GREETING,

@@ -97,3 +97,21 @@ def test_local_gets_the_short_rules(fresh_db, monkeypatch):
     brain.ask("hello")
     assert len(seen["system"]) < len(brain.RULES) + brain.LOCAL_INSTRUCTIONS_CHARS
     assert "found=" not in seen["system"]
+
+
+def test_local_stream_stops_once_the_json_is_complete(fresh_db, monkeypatch):
+    import httpx
+    read = []
+
+    class Resp:
+        status_code = 200
+        def iter_lines(self):
+            for c in ['{"intent": "small_talk", "answer": "Hi.", "sources": []}', "\n\n", "\n\n\n"]:
+                read.append(c)
+                yield json.dumps({"message": {"content": c}, "done": False})
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    monkeypatch.setattr(httpx, "stream", lambda method, url, json=None, **kw: Resp())
+    db.set_settings({"provider": "local"})
+    out = brain.ask_local(db.get_settings(), "s", [], "q")
+    assert out["answer"] == "Hi." and len(read) == 1
