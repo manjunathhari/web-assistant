@@ -15,6 +15,11 @@ services:
       FORWARDED_ALLOW_IPS: "*"    # only Traefik can reach this container (no published port)
       SECURE_COOKIES: "1"
       VOICE_URL: http://voice:8000   # Aria's Kokoro voice (below); if it is down the orb uses the browser voice
+      # Optional: fix the AI here instead of in Admin > Settings (blank = use Admin).
+      # LLM_PROVIDER: ollama | claude | openai | gemini | vertex
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
     volumes:
       - data:/app/data
     labels:

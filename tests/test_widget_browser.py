@@ -196,3 +196,35 @@ def test_in_the_page_a_tap_before_her_settings_arrive_still_gets_her_own_name_an
     page.locator(".shut").dispatch_event("click")
     w = page.evaluate(WHERE)
     assert not w["full"] and not w["open"]
+
+
+def test_a_streamed_answer_is_spoken_sentence_by_sentence_and_shown_whole(browser, website, monkeypatch, fresh_db):
+    """The local model streams: the orb starts speaking the first sentence before the answer is finished."""
+    from assistant import brain
+
+    def slow_ask(question, history=None, on_text=None):
+        text = ""
+        for word in "Recovery takes about two weeks. Most people walk the same day. ".split(" "):
+            text += word + " "
+            if on_text:
+                on_text(text)
+            time.sleep(0.05)
+        return {"answer": "Recovery takes about two weeks. Most people walk the same day. Avoid lifting for a month.",
+                "intent": "small_talk", "sources": [], "path": None}
+    monkeypatch.setattr(brain, "ask", slow_ask)
+    fresh_db.set_settings({"allowed_origins": website})
+    monkeypatch.setattr(appmod.voice, "enabled", lambda s: True)   # Emma's own voice; /api/speak is answered in the page
+    page = browser.new_page(viewport={"width": 1000, "height": 700})
+    load(page, f"{website}/floating.html")
+    page.evaluate("""() => { window.__said = [];
+        const real = window.fetch;
+        window.fetch = (u, o) => { if (String(u).endsWith('/api/speak')) { window.__said.push(JSON.parse(o.body).text);
+            return Promise.resolve(new Response(null, {status: 204})); } return real(u, o); }; }""")
+    page.evaluate("""() => { const r = %s.shadowRoot; r.querySelector('input').value = 'Recovery time?';
+        r.querySelector('form').dispatchEvent(new Event('submit', {cancelable: true})); }""" % HOST)
+    page.wait_for_function("() => %s.shadowRoot.querySelector('.log').textContent.includes('Avoid lifting for a month.')" % HOST)
+    page.wait_for_timeout(300)
+    full = "Recovery takes about two weeks. Most people walk the same day. Avoid lifting for a month."
+    said = [t for t in page.evaluate("() => window.__said") if t in full]   # leave out the filler lines
+    assert " ".join(said).split() == full.split(), said
+    assert len(said) >= 3, "each sentence went to the voice as it arrived"

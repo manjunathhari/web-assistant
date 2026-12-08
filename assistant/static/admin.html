@@ -305,6 +305,13 @@ async function loadSettings() {
       el("button", {type: "button", onclick: async () => { if (!confirm("Remove this saved key?")) return;
         await api("clear-key", {method: "POST", body: {which: i.id}}); toast("Key removed"); loadSettings(); }}, "Remove")));
   });
+  // Settings fixed by the server's environment (LLM_PROVIDER, OLLAMA_BASE_URL, OLLAMA_MODEL) can't be changed here.
+  document.querySelectorAll(".envlock").forEach(n => n.remove());
+  for (const id of ["provider", "local_url", "local_model"]) {
+    const locked = (settings.env_locked || []).includes(id);
+    $(id).disabled = locked;
+    if (locked) $(id).parentElement.append(el("div", {class: "muted envlock"}, "Set on the server (Docker environment)."));
+  }
   showProvider();
 }
 function showProvider() {

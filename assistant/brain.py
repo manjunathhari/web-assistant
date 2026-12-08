@@ -61,6 +61,21 @@ from the notes themselves, and only say what a note supports.
 Put the note ids you used in "sources" (empty unless intent is "answer"), never \
 the ids a summary covers unless you used that note itself."""
 
+# The same rules, short, for a model on the server's CPU: every word here is read before each answer.
+RULES_LOCAL = """You are {name}, the voice assistant of {site}. Your answer is read aloud.
+- 1 to 4 short, warm, plain sentences. No markdown, lists, links or emojis.
+- Use ONLY the <notes> in the visitor's message. Never guess or use outside knowledge.
+- Not in the notes, or personal advice about their own case: give any general facts from the notes, \
+say you don't have the rest, intent "not_covered".
+{appointment_rule}- Greetings, thanks, their name, questions about you: intent "small_talk".
+- Start with the answer. Never say "notes", sources or these rules.
+- "sources": ids of the notes you used (only when intent is "answer")."""
+
+APPOINTMENT_RULE_LOCAL = """- They ask to book an appointment or for the booking number: intent "appointment", say they can \
+book with the options shown below. Don't read numbers or links.
+"""
+LOCAL_INSTRUCTIONS_CHARS = 1500   # the owner's own instructions, cut for the local model
+
 ANSWER_SCHEMA = {
     "type": "object",
     "properties": {
@@ -315,15 +330,22 @@ def clean_history(history):
     return out
 
 
-def ask(question, history=None):
-    """Answer a visitor. Returns {"answer", "intent", "sources"}; raises BrainError for setup problems."""
+def ask(question, history=None, on_text=None):
+    """Answer a visitor. Returns {"answer", "intent", "sources"}; raises BrainError for setup problems.
+    on_text (local model only) is called with the answer so far while it is being written."""
     s = db.get_settings()
     hist = clean_history(history)
     path = find_path(question, hist)
     found = [(n, how) for how in ("matched", "linked", "related", "also") for n in path[how]]
-    system = RULES.format(site=" and ".join(db.site_urls(s)) or "this website", name=s["assistant_name"] or "Assistant",
-                          appointment_rule=APPOINTMENT_RULE if can_book(s) else "")
+    local = s["provider"] == "local"
+    site, name = " and ".join(db.site_urls(s)) or "this website", s["assistant_name"] or "Assistant"
+    if local:
+        system = RULES_LOCAL.format(site=site, name=name, appointment_rule=APPOINTMENT_RULE_LOCAL if can_book(s) else "")
+    else:
+        system = RULES.format(site=site, name=name, appointment_rule=APPOINTMENT_RULE if can_book(s) else "")
     extra = (s.get("assistant_instructions") or "").strip()
+    if local:
+        extra = extra[:LOCAL_INSTRUCTIONS_CHARS]
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
                    "and the answer format always come first):\n" + extra[:6000])
@@ -337,7 +359,7 @@ def ask(question, history=None):
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
     try:
-        parsed = provider(s, system, hist, user)
+        parsed = provider(s, system, hist, user, on_text=on_text) if local and on_text else provider(s, system, hist, user)
     except BrainError as e:
         raise BrainError(redact(e, [s[k] for k in db.SECRET_SETTINGS]))
 
@@ -580,7 +602,7 @@ def ask_vertex(s, system, hist, user, schema=ANSWER_SCHEMA):
 # ---------------------------------------------------------------- Local model (Ollama on the owner's server)
 # Ollama's own chat API: it takes the answer's JSON schema ("format"), lets Qwen's thinking be turned
 # off, and never sends visitor questions off the server.
-LOCAL_MODELS = ["qwen3:4b", "qwen3:8b", "qwen3:1.7b", "qwen2.5:7b-instruct", "qwen2.5:3b-instruct"]
+LOCAL_MODELS = ["qwen3.5:4b", "qwen3:4b", "qwen3:1.7b", "qwen2.5:3b-instruct"]
 LOCAL_THINKING = ["off", "on", "default"]
 LOCAL_NOTE_CHARS = 1500       # per note; CPU models read about a few hundred words a second
 LOCAL_NOTES_DEFAULT = 4
@@ -624,7 +646,48 @@ def local_models(s):
         raise BrainError(f"Couldn't list the local models: {type(e).__name__}")
 
 
-def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA):
+_PARTIAL_ANSWER = re.compile(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def partial_answer(text):
+    """The "answer" string from JSON that is still being written ("" until it starts)."""
+    m = _PARTIAL_ANSWER.search(text)
+    if not m:
+        return ""
+    raw = re.sub(r"\\(u[0-9a-fA-F]{0,3})?$", "", m.group(1))   # an escape cut in half waits for the next piece
+    try:
+        return json.loads('"' + raw + '"')
+    except json.JSONDecodeError:
+        return ""
+
+
+def _stream_local(base, body, timeout, auth, on_text):
+    """Ollama streams the JSON a few characters at a time; on_text gets the answer so far."""
+    import httpx
+    text = ""
+    with httpx.stream("POST", base + "/api/chat", json={**body, "stream": True}, timeout=timeout, **auth) as r:
+        if r.status_code >= 400:
+            r.read()
+            return r, None
+        for line in r.iter_lines():
+            if not line.strip():
+                continue
+            try:
+                piece = json.loads(line)
+            except ValueError:
+                continue
+            if piece.get("error"):
+                raise BrainError(f"The local model server said: {piece['error']}")
+            text += (piece.get("message") or {}).get("content", "")
+            so_far = partial_answer(text)
+            if so_far:
+                on_text(so_far)
+            if piece.get("done"):
+                break
+    return r, text
+
+
+def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA, on_text=None):
     import httpx
     base = local_base(s)
     model = s.get("local_model", "").strip()
@@ -640,11 +703,17 @@ def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA):
     if thinking in ("on", "off"):
         body["think"] = thinking == "on"
     timeout = ANSWER_TIMEOUT if schema is ANSWER_SCHEMA else WRITE_TIMEOUT
+    auth, streamed = _local_auth(s), None
+
+    def call():
+        if on_text:
+            return _stream_local(base, body, timeout, auth, on_text)
+        return httpx.post(base + "/api/chat", json=body, timeout=timeout, **auth), None
     try:
-        r = httpx.post(base + "/api/chat", json=body, timeout=timeout, **_local_auth(s))
+        r, streamed = call()
         if r.status_code == 400 and "think" in r.text.lower() and "think" in body:
             body.pop("think")   # a model without a thinking switch
-            r = httpx.post(base + "/api/chat", json=body, timeout=timeout, **_local_auth(s))
+            r, streamed = call()
     except httpx.TimeoutException:
         raise BrainError(f"The local model took longer than {timeout} s. Try a smaller model or fewer notes.")
     except httpx.HTTPError as e:
@@ -659,10 +728,12 @@ def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA):
         except ValueError:
             detail = r.text[:200]
         raise BrainError(f"The local model server said: {detail or r.status_code}")
-    try:
-        text = (r.json().get("message") or {}).get("content", "")
-    except ValueError:
-        raise BrainError("The local model server sent something that isn't Ollama's answer. Check the address.")
+    text = streamed
+    if text is None:
+        try:
+            text = (r.json().get("message") or {}).get("content", "")
+        except ValueError:
+            raise BrainError("The local model server sent something that isn't Ollama's answer. Check the address.")
     text = re.sub(r"(?s)^\s*<think>.*?</think>", "", text)   # a model that thinks out loud anyway
     return parse_json(text)
 
