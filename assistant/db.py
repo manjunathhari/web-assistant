@@ -139,6 +139,9 @@ DEFAULT_SETTINGS = {
     "vertex_location": "global",
     "vertex_model": "gemini-3.8-flash",
     "vertex_thinking": "low",
+    # OpenRouter (one key for many models)
+    "openrouter_api_key": "",
+    "openrouter_model": "google/gemini-3.8-flash",
     # A model on the owner's own server through Ollama (for example Qwen)
     "local_url": "http://ollama:11434",
     "local_model": "qwen3.5:4b",
@@ -175,7 +178,7 @@ DEFAULT_SETTINGS = {
     "entity_graph": "on",             # on | off: after an update the AI reads notes for the entity graph           # length of the topic summaries the AI drafts after an update
     "secret_key": "",
 }
-SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "local_api_key",
+SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "local_api_key", "openrouter_api_key",
                    "vertex_service_account", "secret_key"}   # stored encrypted, never sent to a browser
 
 _lock = threading.RLock()
@@ -250,7 +253,8 @@ def execute_many(statements):
 # ---------------------------------------------------------------- settings
 # Settings the server's environment can fix (Docker env), so the AI can be switched without the admin page.
 # When set they win over Admin > Settings, and the admin page shows them as "set on the server".
-ENV_SETTINGS = {"LLM_PROVIDER": "provider", "OLLAMA_BASE_URL": "local_url", "OLLAMA_MODEL": "local_model"}
+ENV_SETTINGS = {"LLM_PROVIDER": "provider", "OLLAMA_BASE_URL": "local_url", "OLLAMA_MODEL": "local_model",
+                "OPENROUTER_MODEL": "openrouter_model"}
 PROVIDER_ALIASES = {"claude": "anthropic", "ollama": "local", "google": "gemini"}
 
 

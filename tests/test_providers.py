@@ -232,3 +232,52 @@ def test_local_sends_fewer_shorter_notes(fresh_db, monkeypatch):
     brain.ask("word?")
     assert seen["user"].count("<note ") == 2
     assert len(seen["user"]) < 2 * (brain.LOCAL_NOTE_CHARS + 400)
+
+
+def fake_openrouter(monkeypatch, rec, chunks=None):
+    import openai
+
+    def create(**kw):
+        rec.calls.append(kw)
+        if kw.get("stream"):
+            return [pytypes.SimpleNamespace(choices=[pytypes.SimpleNamespace(delta=pytypes.SimpleNamespace(content=c))])
+                    for c in chunks]
+        return pytypes.SimpleNamespace(choices=[pytypes.SimpleNamespace(message=pytypes.SimpleNamespace(content=ANSWER))])
+
+    class Client:
+        def __init__(self, **kw):
+            rec.client = kw
+            self.chat = pytypes.SimpleNamespace(completions=pytypes.SimpleNamespace(create=create))
+    monkeypatch.setattr(openai, "OpenAI", Client)
+
+
+def test_openrouter_json_schema_and_headers(fresh_db, monkeypatch):
+    rec = Recorder()
+    fake_openrouter(monkeypatch, rec)
+    db.set_settings({"provider": "openrouter", "openrouter_api_key": "sk-or-k", "site_url": "https://example.com"})
+    s = db.get_settings()
+    assert brain.ready(s)
+    out = brain.ask_openrouter(s, "system", [("q1", "a1")], "question")
+    kw = rec.calls[0]
+    assert out["answer"] == "Open 9 to 6."
+    assert rec.client["base_url"] == brain.OPENROUTER_URL and rec.client["api_key"] == "sk-or-k"
+    assert rec.client["default_headers"]["HTTP-Referer"] == "https://example.com"
+    assert kw["model"] == "google/gemini-3.8-flash" and kw["response_format"]["type"] == "json_schema"
+    assert kw["extra_body"]["provider"]["require_parameters"] is True
+    assert [m["role"] for m in kw["messages"]] == ["system", "user", "assistant", "user"]
+
+
+def test_openrouter_streams(fresh_db, monkeypatch):
+    rec = Recorder()
+    fake_openrouter(monkeypatch, rec, ['{"intent": "answer", "answer": "Open', ' 9 to 6."', ', "sources": []}'])
+    db.set_settings({"provider": "openrouter", "openrouter_api_key": "k"})
+    seen = []
+    out = brain.ask_openrouter(db.get_settings(), "s", [], "q", on_text=seen.append)
+    assert rec.calls[0]["stream"] is True and seen[-1] == "Open 9 to 6." and out["answer"] == "Open 9 to 6."
+
+
+def test_openrouter_without_key_says_what_to_do(fresh_db):
+    db.set_settings({"provider": "openrouter"})
+    assert not brain.ready(db.get_settings())
+    with pytest.raises(brain.BrainError, match="OpenRouter API key"):
+        brain.ask_openrouter(db.get_settings(), "s", [], "q")

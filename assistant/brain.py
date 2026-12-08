@@ -6,6 +6,7 @@ Providers, chosen by the owner in Settings, each called through its official Pyt
   gemini     Gemini via the Gemini API (Google AI Studio key), with thinking level
   vertex     Gemini on Google Cloud Vertex AI (API key or service account), with thinking level
   local      A model the owner runs on their own server through Ollama (for example Qwen), no API key
+  openrouter Many models (Claude, Gemini, GPT, Llama...) with one OpenRouter key, OpenAI-compatible
 API keys stay on the server; any error text is scrubbed of keys before anyone sees it.
 The answer is short and spoken aloud. If the notes don't cover the question, the
 assistant says so and the visitor is offered an appointment.
@@ -360,7 +361,8 @@ def ask(question, history=None, on_text=None):
 
     provider = PROVIDERS.get(s["provider"], PROVIDERS["anthropic"])
     try:
-        parsed = provider(s, system, hist, user, on_text=on_text) if local and on_text else provider(s, system, hist, user)
+        streams = s["provider"] in STREAMING and on_text
+        parsed = provider(s, system, hist, user, on_text=on_text) if streams else provider(s, system, hist, user)
     except BrainError as e:
         raise BrainError(redact(e, [s[k] for k in db.SECRET_SETTINGS]))
 
@@ -754,12 +756,97 @@ def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA, on_text=None):
     return parse_json(text)
 
 
+# ---------------------------------------------------------------- OpenRouter (OpenAI-compatible chat completions)
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+# Fast, cheap models suit a voice assistant; "List models" in Settings shows what OpenRouter has today.
+OPENROUTER_MODELS = ["google/gemini-3.8-flash", "anthropic/claude-haiku-5-5", "openai/gpt-6-luna",
+                     "google/gemini-3.5-flash-lite", "qwen/qwen3.5-35b-a3b"]
+
+
+def _openrouter_client(s, timeout):
+    key = s.get("openrouter_api_key", "").strip()
+    if not key:
+        raise BrainError("No OpenRouter API key. Add it in Admin > Settings.")
+    try:
+        import openai
+    except ImportError:
+        raise BrainError("The openai package isn't installed: pip install openai")
+    site = (db.site_urls(s) or [""])[0]
+    headers = {"X-Title": s.get("assistant_name") or "Website assistant"}
+    if site:
+        headers["HTTP-Referer"] = site   # shows on the owner's OpenRouter activity page
+    return openai, openai.OpenAI(api_key=key, base_url=OPENROUTER_URL, default_headers=headers,
+                                 max_retries=1, timeout=timeout)
+
+
+def openrouter_models(s):
+    """Model ids OpenRouter offers that can return a JSON schema (for the Settings list)."""
+    openai, client = _openrouter_client(s, 20)
+    try:
+        page = client.models.list()
+    except openai.APIError as e:
+        raise BrainError(f"Couldn't list OpenRouter models: {getattr(e, 'message', e)}")
+    out = []
+    for m in page.data:
+        params = (getattr(m, "model_extra", None) or {}).get("supported_parameters") or []
+        if not params or "structured_outputs" in params or "response_format" in params:
+            out.append(m.id)
+    return sorted(out)
+
+
+def ask_openrouter(s, system, hist, user, schema=ANSWER_SCHEMA, on_text=None):
+    answering = schema is ANSWER_SCHEMA
+    openai, client = _openrouter_client(s, 60 if answering else WRITE_TIMEOUT)
+    model = s.get("openrouter_model", "").strip() or OPENROUTER_MODELS[0]
+    messages = [{"role": "system", "content": system}]
+    for q, a in hist:
+        messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+    messages.append({"role": "user", "content": user})
+    params = dict(model=model, messages=messages, max_tokens=600 if answering else MAX_TOKENS, temperature=0.3,
+                  response_format={"type": "json_schema",
+                                   "json_schema": {"name": "answer", "strict": True, "schema": schema}},
+                  extra_body={"provider": {"require_parameters": True}})   # only providers that honour the schema
+    try:
+        if on_text:
+            text = ""
+            for chunk in client.chat.completions.create(**params, stream=True):
+                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                    text += chunk.choices[0].delta.content
+                    so_far = partial_answer(text)
+                    if so_far:
+                        on_text(so_far)
+        else:
+            resp = client.chat.completions.create(**params)
+            text = resp.choices[0].message.content or "" if resp.choices else ""
+    except openai.AuthenticationError:
+        raise BrainError("OpenRouter rejected the API key. Check it in Admin > Settings.")
+    except openai.PermissionDeniedError as e:
+        raise BrainError(f"OpenRouter refused the request: {getattr(e, 'message', e)}")
+    except openai.NotFoundError:
+        raise BrainError(f"OpenRouter has no model {model} that can answer in the required format. "
+                         "Pick another with 'List models' in Settings.")
+    except openai.BadRequestError as e:
+        raise BrainError(f"OpenRouter didn't accept the request (check the model): {getattr(e, 'message', e)}")
+    except openai.RateLimitError:
+        raise BrainError("OpenRouter rate limit reached, or the account is out of credit.")
+    except openai.APIConnectionError:
+        raise BrainError("Couldn't reach OpenRouter.")
+    except openai.APIError as e:
+        msg = str(getattr(e, "message", e))
+        if getattr(e, "status_code", None) == 402 or "credit" in msg.lower():
+            raise BrainError("The OpenRouter account is out of credit. Top it up on openrouter.ai.")
+        raise BrainError(f"OpenRouter error: {msg}")
+    return parse_json(text)
+
+
 PROVIDERS = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemini, "vertex": ask_vertex,
-             "local": ask_local}
+             "local": ask_local, "openrouter": ask_openrouter}
+STREAMING = {"local", "openrouter"}   # these send the answer a sentence at a time
 CHOICES = {
     "anthropic": {"models": CLAUDE_MODELS, "efforts": CLAUDE_EFFORTS},
     "openai": {"models": OPENAI_MODELS, "efforts": OPENAI_EFFORTS},
     "gemini": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
     "vertex": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
     "local": {"models": LOCAL_MODELS, "efforts": LOCAL_THINKING},
+    "openrouter": {"models": OPENROUTER_MODELS, "efforts": []},
 }

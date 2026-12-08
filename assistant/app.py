@@ -448,7 +448,7 @@ async def change_password(request: Request):
 
 # ---------------------------------------------------------------- admin: settings
 KEY_FIELDS = ("anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "vertex_service_account",
-              "local_api_key")
+              "local_api_key", "openrouter_api_key")
 CHOICE_FIELDS = {
     "provider": set(brain.PROVIDERS),
     "anthropic_effort": set(brain.CLAUDE_EFFORTS),
@@ -540,6 +540,16 @@ async def clear_key(request: Request):
 # ---------------------------------------------------------------- admin: updates
 def ai_ready(s):
     return brain.ready(s)
+
+
+@app.get("/admin/api/openrouter-models")
+async def openrouter_models(request: Request):
+    require_admin(request)
+    s = db.get_settings()
+    try:
+        return {"models": await run_in_threadpool(brain.openrouter_models, s)}
+    except brain.BrainError as e:
+        raise HTTPException(502, str(brain.redact(e, [s[k] for k in db.SECRET_SETTINGS])))
 
 
 @app.get("/admin/api/local-models")

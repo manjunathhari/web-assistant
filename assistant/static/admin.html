@@ -148,7 +148,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       <div class="row"><div><label for="provider">AI provider the orb uses</label><select id="provider" data-s>
         <option value="anthropic">Claude (Anthropic)</option><option value="openai">OpenAI</option>
         <option value="gemini">Gemini (Google AI Studio key)</option><option value="vertex">Gemini on Google Cloud (Vertex AI)</option>
-        <option value="local">Local model on this server (Ollama, e.g. Qwen)</option></select></div></div>
+        <option value="local">Local model on this server (Ollama, e.g. Qwen)</option>
+        <option value="openrouter">OpenRouter (one key, many models)</option></select></div></div>
       <p class="muted">You can save keys for several providers and switch between them. Keys are encrypted on this server and are never sent back to any browser, including this page. Leave a key box empty to keep the saved key.</p>
 
       <div class="prov" data-p="anthropic"><h3>Claude</h3><div class="row">
@@ -182,6 +183,13 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
         <label for="vertex_service_account">Service account JSON key (paste the whole file)</label>
         <textarea id="vertex_service_account" style="min-height:90px" autocomplete="off" spellcheck="false" data-s data-key></textarea>
         <p class="muted">Give the service account only the "Vertex AI User" role.</p></div></div>
+
+      <div class="prov" data-p="openrouter"><h3>OpenRouter</h3><div class="row">
+        <div><label for="openrouter_api_key">OpenRouter API key</label><input id="openrouter_api_key" type="password" autocomplete="off" data-s data-key></div>
+        <div><label for="openrouter_model">Model</label><input id="openrouter_model" list="openrouter_models" data-s><datalist id="openrouter_models"></datalist></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="orList">List models</button><span class="muted" id="orListResult"></span></div>
+      <p class="muted">Model names look like "google/gemini-3.8-flash". For a voice assistant pick a fast "flash", "haiku" or "mini" model. Answers are streamed, so Emma starts speaking after the first sentence. Only models that can reply in the required format are listed and used.</p></div>
 
       <div class="prov" data-p="local"><h3>Local model (Ollama)</h3><div class="row">
         <div><label for="local_url">Ollama server address</label><input id="local_url" placeholder="http://ollama:11434" data-s></div>
@@ -307,7 +315,7 @@ async function loadSettings() {
   });
   // Settings fixed by the server's environment (LLM_PROVIDER, OLLAMA_BASE_URL, OLLAMA_MODEL) can't be changed here.
   document.querySelectorAll(".envlock").forEach(n => n.remove());
-  for (const id of ["provider", "local_url", "local_model"]) {
+  for (const id of ["provider", "local_url", "local_model", "openrouter_model"]) {
     const locked = (settings.env_locked || []).includes(id);
     $(id).disabled = locked;
     if (locked) $(id).parentElement.append(el("div", {class: "muted envlock"}, "Set on the server (Docker environment)."));
@@ -319,6 +327,14 @@ function showProvider() {
   document.querySelectorAll(".va").forEach(d => d.classList.toggle("off", d.dataset.a !== $("vertex_auth").value));
 }
 $("provider").onchange = showProvider; $("vertex_auth").onchange = showProvider;
+$("orList").onclick = async () => {
+  $("orListResult").textContent = "Asking OpenRouter… (save your key first)";
+  try {
+    const r = await api("openrouter-models");
+    $("openrouter_models").replaceChildren(...r.models.map(m => el("option", {value: m})));
+    $("orListResult").textContent = r.models.length + " models. Click the Model box to pick one, or type part of a name.";
+  } catch (e) { $("orListResult").textContent = "✗ " + e.message; }
+};
 $("localList").onclick = async () => {
   $("localListResult").textContent = "Asking the server… (save first if you changed the address)";
   try {
