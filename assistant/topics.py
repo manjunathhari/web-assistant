@@ -170,8 +170,9 @@ def prune():
 
 def draft_all(log=print, limit=MAX_NEW):
     """Draft summaries for new or changed groups. Returns how many were drafted."""
+    from . import brain
     s = db.get_settings()
-    if not s.get(f"{s['provider']}_api_key") and not (s["provider"] == "vertex" and s.get("vertex_service_account")):
+    if not brain.ready(s):
         return 0
     prune()
     made = 0

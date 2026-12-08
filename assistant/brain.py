@@ -5,6 +5,7 @@ Providers, chosen by the owner in Settings, each called through its official Pyt
   openai     OpenAI models via the Responses API, with reasoning effort
   gemini     Gemini via the Gemini API (Google AI Studio key), with thinking level
   vertex     Gemini on Google Cloud Vertex AI (API key or service account), with thinking level
+  local      A model the owner runs on their own server through Ollama (for example Qwen), no API key
 API keys stay on the server; any error text is scrubbed of keys before anyone sees it.
 The answer is short and spoken aloud. If the notes don't cover the question, the
 assistant says so and the visitor is offered an appointment.
@@ -285,7 +286,7 @@ def best_passages(body, question, limit=NOTE_CHARS, size=1200):
             continue
         keep.add(i)
         used += len(chunks[i])
-    return "\n…\n".join(chunks[i] for i in sorted(keep))
+    return "\n…\n".join(chunks[i] for i in sorted(keep))[:limit]   # an opening with no line breaks is cut too
 
 
 def notes_block(found, topic=None, facts=()):
@@ -326,7 +327,11 @@ def ask(question, history=None):
     if extra:
         system += ("\n\nThe website owner's instructions for you (follow them, but the rules above "
                    "and the answer format always come first):\n" + extra[:6000])
-    found = [({**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question)}, how)
+    limit = NOTE_CHARS
+    if s["provider"] == "local":
+        # A model on the server's own CPU reads slowly: fewer, shorter notes keep the wait short.
+        found, limit = found[:local_notes(s)], LOCAL_NOTE_CHARS
+    found = [({**n, "body": best_passages(n["body"], " ".join(q for q, _ in hist[-1:]) + " " + question, limit)}, how)
              for n, how in found]
     user = f"<notes>\n{notes_block(found, path['topic'], path.get('facts'))}\n</notes>\n\nVisitor's question: {question}"
 
@@ -346,6 +351,16 @@ def ask(question, history=None):
     answer = trim_opener(str(parsed.get("answer", "")).strip()) or "Sorry, I didn't catch that. Could you ask again?"
     return {"answer": answer, "intent": intent, "sources": sources, "path": path_ids(path),
             "facts": list(path.get("facts") or [])}   # for the owner's Test tab only
+
+
+def ready(s):
+    """Whether the provider chosen in Settings has what it needs to be called."""
+    p = s["provider"]
+    if p == "local":
+        return bool(s.get("local_url", "").strip() and s.get("local_model", "").strip())
+    if p == "vertex" and s.get("vertex_auth") == "service_account":
+        return bool(s.get("vertex_service_account"))
+    return bool(s.get(f"{p}_api_key"))
 
 
 def write(s, system, user, schema):
@@ -562,10 +577,102 @@ def ask_vertex(s, system, hist, user, schema=ANSWER_SCHEMA):
     return _genai_call(client, model, s["vertex_thinking"], system, hist, user, "Google Cloud", schema)
 
 
-PROVIDERS = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemini, "vertex": ask_vertex}
+# ---------------------------------------------------------------- Local model (Ollama on the owner's server)
+# Ollama's own chat API: it takes the answer's JSON schema ("format"), lets Qwen's thinking be turned
+# off, and never sends visitor questions off the server.
+LOCAL_MODELS = ["qwen3:4b", "qwen3:8b", "qwen3:1.7b", "qwen2.5:7b-instruct", "qwen2.5:3b-instruct"]
+LOCAL_THINKING = ["off", "on", "default"]
+LOCAL_NOTE_CHARS = 1500       # per note; CPU models read about a few hundred words a second
+LOCAL_NOTES_DEFAULT = 4
+ANSWER_TIMEOUT = 120          # a visitor is waiting
+WRITE_TIMEOUT = 900           # owner-side jobs (summaries, entity graph) may take minutes on a CPU
+
+
+def local_notes(s):
+    try:
+        return max(1, min(TOP_K + 6, int(s.get("local_notes") or LOCAL_NOTES_DEFAULT)))
+    except ValueError:
+        return LOCAL_NOTES_DEFAULT
+
+
+def _local_auth(s):
+    user, secret = s.get("local_user", "").strip(), s.get("local_api_key", "").strip()
+    if user and secret:
+        return {"auth": (user, secret)}            # basic auth, e.g. Ollama behind Traefik
+    if secret:
+        return {"headers": {"Authorization": f"Bearer {secret}"}}
+    return {}
+
+
+def local_base(s):
+    url = s.get("local_url", "").strip().rstrip("/")
+    if not url:
+        raise BrainError("No server address for the local model. Add it in Admin > Settings.")
+    if not re.match(r"^https?://", url):
+        url = "http://" + url
+    return re.sub(r"/api(/chat)?$", "", url)
+
+
+def local_models(s):
+    """Models the Ollama server has pulled (for the Settings list)."""
+    import httpx
+    try:
+        r = httpx.get(local_base(s) + "/api/tags", timeout=10, **_local_auth(s))
+        r.raise_for_status()
+        return sorted(m.get("name", "") for m in r.json().get("models", []) if m.get("name"))
+    except httpx.HTTPError as e:
+        raise BrainError(f"Couldn't list the local models: {type(e).__name__}")
+
+
+def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA):
+    import httpx
+    base = local_base(s)
+    model = s.get("local_model", "").strip()
+    if not model:
+        raise BrainError("No local model name. Add it in Admin > Settings (for example qwen3:4b).")
+    messages = [{"role": "system", "content": system}]
+    for q, a in hist:
+        messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+    messages.append({"role": "user", "content": user})
+    body = {"model": model, "messages": messages, "stream": False, "format": schema,
+            "options": {"temperature": 0.3, "num_predict": MAX_TOKENS}}
+    thinking = s.get("local_thinking", "off")
+    if thinking in ("on", "off"):
+        body["think"] = thinking == "on"
+    timeout = ANSWER_TIMEOUT if schema is ANSWER_SCHEMA else WRITE_TIMEOUT
+    try:
+        r = httpx.post(base + "/api/chat", json=body, timeout=timeout, **_local_auth(s))
+        if r.status_code == 400 and "think" in r.text.lower() and "think" in body:
+            body.pop("think")   # a model without a thinking switch
+            r = httpx.post(base + "/api/chat", json=body, timeout=timeout, **_local_auth(s))
+    except httpx.TimeoutException:
+        raise BrainError(f"The local model took longer than {timeout} s. Try a smaller model or fewer notes.")
+    except httpx.HTTPError as e:
+        raise BrainError(f"Couldn't reach the local model server at {base}: {type(e).__name__}")
+    if r.status_code in (401, 403):
+        raise BrainError("The local model server refused the user name or password. Check Settings.")
+    if r.status_code == 404:
+        raise BrainError(f"The local server doesn't have model {model}. Pull it with: ollama pull {model}")
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("error", "")
+        except ValueError:
+            detail = r.text[:200]
+        raise BrainError(f"The local model server said: {detail or r.status_code}")
+    try:
+        text = (r.json().get("message") or {}).get("content", "")
+    except ValueError:
+        raise BrainError("The local model server sent something that isn't Ollama's answer. Check the address.")
+    text = re.sub(r"(?s)^\s*<think>.*?</think>", "", text)   # a model that thinks out loud anyway
+    return parse_json(text)
+
+
+PROVIDERS = {"anthropic": ask_anthropic, "openai": ask_openai, "gemini": ask_gemini, "vertex": ask_vertex,
+             "local": ask_local}
 CHOICES = {
     "anthropic": {"models": CLAUDE_MODELS, "efforts": CLAUDE_EFFORTS},
     "openai": {"models": OPENAI_MODELS, "efforts": OPENAI_EFFORTS},
     "gemini": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
     "vertex": {"models": GEMINI_MODELS, "efforts": GEMINI_THINKING},
+    "local": {"models": LOCAL_MODELS, "efforts": LOCAL_THINKING},
 }

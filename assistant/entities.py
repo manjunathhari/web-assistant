@@ -160,7 +160,7 @@ def scan(log=print, max_calls=MAX_CALLS):
     """Read new and changed notes. Returns how many notes were read."""
     from . import brain
     s = db.get_settings()
-    if not s.get(f"{s['provider']}_api_key") and not (s["provider"] == "vertex" and s.get("vertex_service_account")):
+    if not brain.ready(s):
         return 0
     forget_gone()
     todo, done = to_read(), 0

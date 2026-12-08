@@ -108,7 +108,7 @@ def test_settings_validation(client):
                                                    "vertex_service_account": sa}, headers=H).status_code == 200
     s = client.get("/admin/api/settings").json()
     assert s["key_hints"]["vertex_service_account"] == "saved" and "PRIVATE" not in str(s)
-    assert set(s["choices"]) == {"anthropic", "openai", "gemini", "vertex"}
+    assert set(s["choices"]) == {"anthropic", "openai", "gemini", "vertex", "local"}
 
 
 def test_password_change_ends_other_sessions(client):

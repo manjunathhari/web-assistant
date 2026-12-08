@@ -149,3 +149,71 @@ def test_long_page_sends_the_matching_passages():
     assert len(out) <= brain.NOTE_CHARS + 100
     assert out.startswith("Dr Rao, robotic surgeon.") and "national surgery award" in out
     assert brain.best_passages("short note", "anything") == "short note"
+
+
+class FakeResponse:
+    def __init__(self, status, payload):
+        self.status_code, self._payload = status, payload
+        self.text = json.dumps(payload)
+
+    def json(self):
+        return self._payload
+
+
+def fake_ollama(monkeypatch, replies):
+    import httpx
+    calls = []
+
+    def post(url, json=None, timeout=None, **kw):
+        calls.append({"url": url, "json": dict(json), "timeout": timeout, **kw})
+        return replies.pop(0)
+    monkeypatch.setattr(httpx, "post", post)
+    return calls
+
+
+def test_local_ollama_chat(fresh_db, monkeypatch):
+    calls = fake_ollama(monkeypatch, [FakeResponse(200, {"message": {"content": "<think>hm</think>" + ANSWER}})])
+    db.set_settings({"provider": "local", "local_url": "http://ollama:11434/", "local_model": "qwen3:4b"})
+    s = db.get_settings()
+    assert brain.ready(s)
+    out = brain.ask_local(s, "system", [("q1", "a1")], "question")
+    c = calls[0]
+    assert out["answer"] == "Open 9 to 6."
+    assert c["url"] == "http://ollama:11434/api/chat"
+    assert c["json"]["model"] == "qwen3:4b" and c["json"]["think"] is False and c["json"]["stream"] is False
+    assert c["json"]["format"] == brain.ANSWER_SCHEMA
+    assert [m["role"] for m in c["json"]["messages"]] == ["system", "user", "assistant", "user"]
+    assert c["timeout"] == brain.ANSWER_TIMEOUT and "auth" not in c and "headers" not in c
+
+
+def test_local_basic_auth_retry_without_think_and_errors(fresh_db, monkeypatch):
+    calls = fake_ollama(monkeypatch, [FakeResponse(400, {"error": "model does not support thinking"}),
+                                      FakeResponse(200, {"message": {"content": ANSWER}})])
+    db.set_settings({"provider": "local", "local_url": "https://o.example/api/chat", "local_model": "m",
+                     "local_user": "u", "local_api_key": "pw", "local_thinking": "on"})
+    out = brain.write(db.get_settings(), "sys", "make it", {"type": "object"})
+    assert out["intent"] == "answer"
+    assert calls[0]["json"]["think"] is True and "think" not in calls[1]["json"]
+    assert calls[1]["url"] == "https://o.example/api/chat" and calls[1]["auth"] == ("u", "pw")
+    assert calls[1]["timeout"] == brain.WRITE_TIMEOUT
+    fake_ollama(monkeypatch, [FakeResponse(404, {"error": "model 'm' not found"})])
+    with pytest.raises(brain.BrainError, match="ollama pull m"):
+        brain.ask_local(db.get_settings(), "s", [], "q")
+    db.set_settings({"local_model": ""})
+    assert not brain.ready(db.get_settings())
+
+
+def test_local_sends_fewer_shorter_notes(fresh_db, monkeypatch):
+    seen = {}
+
+    def fake(s, system, hist, user, schema=brain.ANSWER_SCHEMA):
+        seen["user"] = user
+        return {"intent": "answer", "answer": "ok", "sources": []}
+    monkeypatch.setitem(brain.PROVIDERS, "local", fake)
+    db.set_settings({"provider": "local", "local_notes": "2"})
+    path = {"matched": [{"id": i, "title": f"T{i}", "body": "word " * 2000} for i in range(1, 4)],
+            "linked": [], "related": [], "also": [], "topic": None, "facts": [], "by": {}}
+    monkeypatch.setattr(brain, "find_path", lambda q, h: path)
+    brain.ask("word?")
+    assert seen["user"].count("<note ") == 2
+    assert len(seen["user"]) < 2 * (brain.LOCAL_NOTE_CHARS + 400)
