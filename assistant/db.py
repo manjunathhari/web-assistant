@@ -142,6 +142,10 @@ DEFAULT_SETTINGS = {
     # OpenRouter (one key for many models)
     "openrouter_api_key": "",
     "openrouter_model": "google/gemini-3.8-flash",
+    # DeepSeek (platform.deepseek.com)
+    "deepseek_api_key": "",
+    "deepseek_model": "deepseek-flash",
+    "deepseek_thinking": "off",        # off | low | high
     # A model on the owner's own server through Ollama (for example Qwen)
     "local_url": "http://ollama:11434",
     "local_model": "qwen3.5:4b",
@@ -178,7 +182,7 @@ DEFAULT_SETTINGS = {
     "entity_graph": "on",             # on | off: after an update the AI reads notes for the entity graph           # length of the topic summaries the AI drafts after an update
     "secret_key": "",
 }
-SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "local_api_key", "openrouter_api_key",
+SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "local_api_key", "openrouter_api_key", "deepseek_api_key",
                    "vertex_service_account", "secret_key"}   # stored encrypted, never sent to a browser
 
 _lock = threading.RLock()
