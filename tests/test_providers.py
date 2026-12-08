@@ -281,3 +281,21 @@ def test_openrouter_without_key_says_what_to_do(fresh_db):
     assert not brain.ready(db.get_settings())
     with pytest.raises(brain.BrainError, match="OpenRouter API key"):
         brain.ask_openrouter(db.get_settings(), "s", [], "q")
+
+
+def test_deepseek_json_mode_thinking_off_and_stream(fresh_db, monkeypatch):
+    rec = Recorder()
+    fake_openrouter(monkeypatch, rec, ['{"intent": "answer", "answer": "Open 9', ' to 6.", "sources": []}'])
+    db.set_settings({"provider": "deepseek", "deepseek_api_key": "sk-ds"})
+    s = db.get_settings()
+    assert brain.ready(s)
+    seen = []
+    out = brain.ask_deepseek(s, "system", [], "q", on_text=seen.append)
+    kw = rec.calls[0]
+    assert rec.client["base_url"] == brain.DEEPSEEK_URL and kw["model"] == "deepseek-flash"
+    assert kw["response_format"] == {"type": "json_object"} and kw["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert "JSON schema" in kw["messages"][0]["content"] and kw["stream"] is True
+    assert out["answer"] == "Open 9 to 6." and seen[-1] == "Open 9 to 6."
+    db.set_settings({"deepseek_thinking": "high"})
+    brain.ask_deepseek(db.get_settings(), "system", [], "q")
+    assert rec.calls[1]["extra_body"] == {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}

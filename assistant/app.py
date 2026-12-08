@@ -448,7 +448,7 @@ async def change_password(request: Request):
 
 # ---------------------------------------------------------------- admin: settings
 KEY_FIELDS = ("anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "vertex_service_account",
-              "local_api_key", "openrouter_api_key")
+              "local_api_key", "openrouter_api_key", "deepseek_api_key")
 CHOICE_FIELDS = {
     "provider": set(brain.PROVIDERS),
     "anthropic_effort": set(brain.CLAUDE_EFFORTS),
@@ -456,6 +456,7 @@ CHOICE_FIELDS = {
     "gemini_thinking": set(brain.GEMINI_THINKING),
     "vertex_thinking": set(brain.GEMINI_THINKING),
     "local_thinking": set(brain.LOCAL_THINKING),
+    "deepseek_thinking": set(brain.DEEPSEEK_THINKING),
     "vertex_auth": {"api_key", "service_account"},
     "schedule_mode": {"manual", "daily", "weekly"},
     "voice_engine": {"kokoro", "browser"},

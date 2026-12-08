@@ -149,7 +149,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
         <option value="anthropic">Claude (Anthropic)</option><option value="openai">OpenAI</option>
         <option value="gemini">Gemini (Google AI Studio key)</option><option value="vertex">Gemini on Google Cloud (Vertex AI)</option>
         <option value="local">Local model on this server (Ollama, e.g. Qwen)</option>
-        <option value="openrouter">OpenRouter (one key, many models)</option></select></div></div>
+        <option value="openrouter">OpenRouter (one key, many models)</option>
+        <option value="deepseek">DeepSeek</option></select></div></div>
       <p class="muted">You can save keys for several providers and switch between them. Keys are encrypted on this server and are never sent back to any browser, including this page. Leave a key box empty to keep the saved key.</p>
 
       <div class="prov" data-p="anthropic"><h3>Claude</h3><div class="row">
@@ -190,6 +191,12 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
       </div>
       <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="orList">List models</button><span class="muted" id="orListResult"></span></div>
       <p class="muted">Model names look like "google/gemini-3.8-flash". For a voice assistant pick a fast "flash", "haiku" or "mini" model. Answers are streamed, so Emma starts speaking after the first sentence. Only models that can reply in the required format are listed and used.</p></div>
+
+      <div class="prov" data-p="deepseek"><h3>DeepSeek</h3><div class="row">
+        <div><label for="deepseek_api_key">DeepSeek API key</label><input id="deepseek_api_key" type="password" autocomplete="off" data-s data-key></div>
+        <div><label for="deepseek_model">Model</label><input id="deepseek_model" list="deepseek_models" data-s><datalist id="deepseek_models"></datalist></div>
+        <div><label for="deepseek_thinking">Thinking</label><select id="deepseek_thinking" data-s data-choices="deepseek"></select></div>
+      </div><p class="muted">Key from platform.deepseek.com. deepseek-flash with thinking "off" answers fastest and suits a voice assistant; deepseek-v4-pro is stronger and slower. Answers are streamed.</p></div>
 
       <div class="prov" data-p="local"><h3>Local model (Ollama)</h3><div class="row">
         <div><label for="local_url">Ollama server address</label><input id="local_url" placeholder="http://ollama:11434" data-s></div>
