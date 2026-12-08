@@ -1272,6 +1272,88 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     else speakBrowser(text, finish, gen);
     if (BARGE_IN && SR) listen(true);   // hear "stop" / "wait" while speaking
   }
+  // Speaking an answer that arrives a sentence at a time (the local model streams it): each
+  // sentence is asked from Kokoro as soon as it arrives, in order, and played after the one before.
+  // end(rest) adds what is left of the final answer; then speech finishes when the last piece plays.
+  function speakStream(then) {
+    if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
+    stopKokoro();
+    var gen = ++speakGen, done = false, ended = false, started = false, waiting = false, failed = false, looping = false;
+    var finish = function () {
+      if (done || gen !== speakGen) return;
+      done = true; talking = [];
+      if (speakWatch) { clearInterval(speakWatch); speakWatch = null; }
+      setState("idle"); if (then) then();
+      setTimeout(prepareFillers, 0);
+    };
+    var browser = MUTED || (!synth && !useKokoro()) ? "mute" : (useKokoro() ? "" : "browser");
+    var queued = "", list = [], got = [], prev = Promise.resolve(), i = 0;
+    function add(text) {
+      pieces(text).forEach(function (p) {
+        var k = list.length, ready;
+        list.push(p);
+        var asked = new Promise(function (res) { ready = res; });
+        got[k] = prev.then(function () { return gen === speakGen ? fetchPiece(p, false, ready) : (ready(), null); });
+        got[k].catch(function () {});
+        prev = asked;
+      });
+    }
+    function toBrowser() {
+      if (browser === "mute" || !queued.trim()) { finish(); return; }
+      speakBrowser(queued, finish, gen);
+    }
+    function step() {
+      if (gen !== speakGen || failed) return;
+      if (i >= list.length) {
+        if (ended) { note("kokoro-end"); kokoroFails = 0; finish(); } else waiting = true;
+        return;
+      }
+      var idx = i++;
+      (idx === 0 ? Promise.all([got[0], fillerDone]).then(function (r) { return r[0]; }) : got[idx]).then(function (buf) {
+        if (gen !== speakGen) return;
+        if (!buf) { step(); return; }
+        if (actx.state !== "running") actx.resume();
+        var src = actx.createBufferSource();
+        src.buffer = buf; src.connect(actx.destination);
+        playing = src;
+        src.onended = function () { lastEnd = Date.now(); if (playing === src) playing = null; step(); };
+        if (idx === 0) note("kokoro-start-stream");
+        else if (Date.now() - lastEnd > 300) note("kokoro-gap:" + (Date.now() - lastEnd));
+        src.start();
+      }).catch(function (e) {
+        if (gen !== speakGen) return;
+        note("kokoro-fail:" + (e && e.message || "decode"));
+        kokoroFails++;
+        failed = true;   // the browser voice says the rest once the answer is complete
+        queued = list.slice(idx).join(" ") + " " + queued;
+        if (ended) toBrowser();
+      });
+    }
+    function push(text) {
+      text = text && sayable(text);
+      if (!text || gen !== speakGen) return;
+      if (!started) {
+        started = true;
+        setState("speaking", "Speaking…");
+        if (BARGE_IN && SR) listen(true);
+      }
+      if (browser || failed) { queued += " " + text; return; }
+      add(text);
+      if (!looping) { looping = true; step(); }
+      else if (waiting) { waiting = false; step(); }
+    }
+    return {
+      push: push,
+      end: function (rest) {
+        if (gen !== speakGen) return;
+        push(rest);
+        ended = true;
+        if (!started) { finish(); return; }
+        if (browser || failed) { toBrowser(); return; }
+        if (waiting) { waiting = false; step(); }
+      }
+    };
+  }
   function speakBrowser(text, finish, gen) {
     if (!synth || !text) { finish(); return; }
     synth.cancel();
@@ -1474,31 +1556,62 @@ text-shadow:0 1px 2px rgba(0,0,0,.8),0 0 12px rgba(2,6,23,.6);-webkit-font-smoot
     var fillerTimer = words(text).length >= 4 ? setTimeout(function () {
       if (my === convo && state === "thinking") playFiller();
     }, FILLER_AFTER_MS) : null;
-    fetch(API + "/api/ask", {
+    var talk = null;   // the sentences spoken so far, while the local model is still writing
+    function shown(res) {
+      clearTimeout(fillerTimer);
+      if (my !== convo) return;
+      var j = res.j;
+      var answer = res.ok ? j.answer : (j.error || j.detail || "Sorry, something went wrong.");
+      // the galaxy shows where the answer came from: small talk moves nothing; up to 3 notes:
+      // fly to the top one, light it and its neighbours, open its card; 4 or more: light the cluster
+      var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
+      if (src.length) proveAnswer(src, j.path);
+      else if (res.ok && (j.intent === "not_covered" || j.intent === "appointment")) { big.reset(); hideInfo(); }
+      var named = src.filter(function (id) { return G.byId[id].label; });
+      add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null,
+          res.ok && j.intent === "appointment" ? j.appointment_card : null);
+      if (res.ok) history.push({ q: text, a: answer });
+      var after = function () { if (open && SR && !wrap.classList.contains("typing")) listen(); };
+      if (talk) talk.end(res.ok ? res.rest : answer);
+      else speak(answer, after);
+    }
+    function line(l) {
+      if (!l.trim() || my !== convo) return;
+      var m;
+      try { m = JSON.parse(l); } catch (e) { return; }
+      if (m.say) {
+        clearTimeout(fillerTimer);
+        if (!talk) talk = speakStream(function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
+        talk.push(m.say);
+      } else if (m.done) {
+        var d = m.done;
+        shown(d.error ? { ok: false, j: d } : { ok: true, j: d, rest: m.rest });
+      }
+    }
+    fetch(API + "/api/ask-stream", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question: text, history: history.slice(-4) })
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
-      .then(function (res) {
-        clearTimeout(fillerTimer);
-        if (my !== convo) return;
-        var j = res.j;
-        var answer = res.ok ? j.answer : (j.error || j.detail || "Sorry, something went wrong.");
-        // the galaxy shows where the answer came from: small talk moves nothing; up to 3 notes:
-        // fly to the top one, light it and its neighbours, open its card; 4 or more: light the cluster
-        var src = (res.ok && j.intent === "answer" && j.sources || []).filter(function (id) { return G.byId[id]; });
-        if (src.length) proveAnswer(src, j.path);
-        else if (res.ok && (j.intent === "not_covered" || j.intent === "appointment")) { big.reset(); hideInfo(); }
-        var named = src.filter(function (id) { return G.byId[id].label; });
-        add("a", answer, j.intent === "not_covered" ? j.appointment_url : "", named.length > 1 ? named : null,
-            res.ok && j.intent === "appointment" ? j.appointment_card : null);
-        if (res.ok) history.push({ q: text, a: answer });
-        speak(answer, function () { if (open && SR && !wrap.classList.contains("typing")) listen(); });
-      })
-      .catch(function () {
+    }).then(function (r) {
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { shown({ ok: false, j: j }); });
+      if (!r.body || !r.body.getReader || typeof TextDecoder === "undefined") {   // an old browser: all at once
+        return r.text().then(function (t) { t.split("\n").forEach(line); });
+      }
+      var reader = r.body.getReader(), dec = new TextDecoder(), buf = "";
+      return (function pump() {
+        return reader.read().then(function (c) {
+          if (c.done) { if (buf) line(buf); return; }
+          buf += dec.decode(c.value, { stream: true });
+          var parts = buf.split("\n"); buf = parts.pop();
+          parts.forEach(line);
+          return pump();
+        });
+      })();
+    }).catch(function () {
         clearTimeout(fillerTimer);
         note("ask-error-blocked");
         if (my !== convo) return;
         var msg = "Sorry, I can't connect right now. Please try again later.";
+        if (talk) { talk.end(""); return; }
         add("a", msg); speak(msg);
       });
   }

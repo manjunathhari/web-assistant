@@ -141,7 +141,7 @@ DEFAULT_SETTINGS = {
     "vertex_thinking": "low",
     # A model on the owner's own server through Ollama (for example Qwen)
     "local_url": "http://ollama:11434",
-    "local_model": "qwen3:4b",
+    "local_model": "qwen3.5:4b",
     "local_user": "",                 # set with local_api_key for basic auth (Ollama behind Traefik)
     "local_api_key": "",              # password or bearer token; blank when Ollama is on a private network
     "local_thinking": "off",          # off | on | default (Qwen3 thinking slows answers a lot on a CPU)
@@ -248,12 +248,27 @@ def execute_many(statements):
 
 
 # ---------------------------------------------------------------- settings
+# Settings the server's environment can fix (Docker env), so the AI can be switched without the admin page.
+# When set they win over Admin > Settings, and the admin page shows them as "set on the server".
+ENV_SETTINGS = {"LLM_PROVIDER": "provider", "OLLAMA_BASE_URL": "local_url", "OLLAMA_MODEL": "local_model"}
+PROVIDER_ALIASES = {"claude": "anthropic", "ollama": "local", "google": "gemini"}
+
+
+def env_settings():
+    out = {}
+    for env, key in ENV_SETTINGS.items():
+        v = os.environ.get(env, "").strip()
+        if v:
+            out[key] = PROVIDER_ALIASES.get(v.lower(), v.lower()) if key == "provider" else v
+    return out
+
+
 def get_settings():
     from .secrets_store import decrypt
     rows = {r["key"]: r["value"] for r in query("SELECT key, value FROM settings")}
     for k in SECRET_SETTINGS & rows.keys():
         rows[k] = decrypt(rows[k])
-    return {**DEFAULT_SETTINGS, **rows}
+    return {**DEFAULT_SETTINGS, **rows, **env_settings()}
 
 
 def apply_persona_once():

@@ -17,6 +17,7 @@ a test chat, and the Knowledge Galaxy view.
 import contextlib
 import json
 import os
+import queue
 import re
 import threading
 import time
@@ -25,7 +26,8 @@ from collections import defaultdict, deque
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+                               StreamingResponse)
 
 from . import auth, brain, db, entities, notes, questions, topics, updater, vectors, voice
 
@@ -174,13 +176,14 @@ def appointment_card(s):
     return card
 
 
-def answer_question(body, log_unanswered=False):
+def answer_question(body, log_unanswered=False, on_text=None):
     question = str((body or {}).get("question", "")).strip()[:1000]
     if not question:
         raise HTTPException(400, "Ask a question first.")
     s = db.get_settings()
     try:
-        result = brain.ask(question, (body or {}).get("history"))
+        hist = (body or {}).get("history")
+        result = brain.ask(question, hist, on_text=on_text) if on_text else brain.ask(question, hist)
     except brain.BrainError as e:
         print(f"[assistant] setup problem: {e}")
         result = {"answer": "Sorry, I can't answer right now. " + s["appointment_text"],
@@ -259,6 +262,81 @@ async def ask(request: Request):
     result.pop("setup_error", None)   # visitors never see setup details
     result.pop("facts", None)         # nor the entity graph's AI-read relation lines
     return result
+
+
+# A sentence ends at . ! or ? followed by a space, but not after "Dr." and the like.
+_SENTENCE_END = re.compile(r"[.!?][\"')\]]*(?=\s)")
+_NOT_AN_END = re.compile(r"\b(?:dr|mr|mrs|ms|st|prof|vs|e\.g|i\.e|no)\.$", re.I)
+
+
+def whole_sentences(text, start):
+    """Where the last whole sentence after `start` ends (start if none has ended yet)."""
+    end = start
+    for m in _SENTENCE_END.finditer(text, start):
+        if not _NOT_AN_END.search(text[:m.end()]):
+            end = m.end()
+    return end
+
+
+def rest_after(answer, said):
+    """What is left to speak of the final answer once `said` has been spoken."""
+    if not said:
+        return answer
+    if answer.startswith(said):
+        return answer[len(said):].strip()
+    tail = said.strip()[-25:]
+    at = answer.find(tail) if tail else -1
+    return answer[at + len(tail):].strip() if at >= 0 else answer
+
+
+@app.post("/api/ask-stream")
+async def ask_stream(request: Request):
+    """Like /api/ask, but as lines of JSON: {"say": "..."} for each sentence as soon as the model has
+    written it (local model only), then {"done": result, "rest": what is left to speak}."""
+    if rate_limited(client_ip(request)):
+        return JSONResponse({"error": "Too many questions. Please wait a minute."}, status_code=429)
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "Send JSON like {\"question\": \"...\"}")
+    if not str((body or {}).get("question", "")).strip():
+        raise HTTPException(400, "Ask a question first.")
+    q, said = queue.Queue(), {"text": ""}
+
+    def on_text(so_far):
+        so_far = brain.trim_opener(so_far)
+        start = len(said["text"])
+        if not so_far.startswith(said["text"]):
+            return   # the opener was trimmed after a sentence went out: wait for the final answer
+        end = whole_sentences(so_far, start)
+        if end > start:
+            said["text"] = so_far[:end]
+            q.put(("say", so_far[start:end].strip()))
+
+    def work():
+        try:
+            result = answer_question(body, log_unanswered=True, on_text=on_text)
+            result.pop("setup_error", None)
+            result.pop("facts", None)
+        except HTTPException as e:
+            result = {"error": e.detail}
+        except Exception as e:   # never leave the visitor waiting on an open line
+            print(f"[assistant] ask-stream failed: {type(e).__name__}: {e}", flush=True)
+            result = {"error": "Sorry, something went wrong."}
+        q.put(("done", result))
+    threading.Thread(target=work, daemon=True).start()
+
+    async def lines():
+        while True:
+            kind, item = await run_in_threadpool(q.get)
+            if kind == "say":
+                yield json.dumps({"say": item}) + "\n"
+                continue
+            rest = rest_after(item.get("answer", ""), said["text"]) if "answer" in item else ""
+            yield json.dumps({"done": item, "rest": rest}) + "\n"
+            return
+    return StreamingResponse(lines(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 # ---------------------------------------------------------------- admin: login
@@ -398,6 +476,7 @@ def get_settings(request: Request):
     out = {k: v for k, v in s.items() if k not in db.SECRET_SETTINGS}   # keys never leave the server
     out["key_hints"] = {k: key_hint(k, s[k]) for k in KEY_FIELDS}
     out["choices"] = brain.CHOICES
+    out["env_locked"] = sorted(db.env_settings())   # fixed by the server's environment
     out["user"] = current_admin(request)
     return out
 
