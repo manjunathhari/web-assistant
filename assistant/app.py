@@ -258,7 +258,9 @@ async def ask(request: Request):
         body = await request.json()
     except Exception:
         raise HTTPException(400, "Send JSON like {\"question\": \"...\"}")
-    result = answer_question(body, log_unanswered=True)
+    # In a worker thread: a slow local model must not stop the server answering anyone else
+    # (or its health check, which made Traefik drop it and the admin page get 404s).
+    result = await run_in_threadpool(answer_question, body, True)
     result.pop("setup_error", None)   # visitors never see setup details
     result.pop("facts", None)         # nor the entity graph's AI-read relation lines
     return result
@@ -669,7 +671,7 @@ def rebuild_galaxy(request: Request):
 @app.post("/admin/api/test-ask")
 async def test_ask(request: Request):
     require_admin(request)
-    result = answer_question(await request.json())
+    result = await run_in_threadpool(answer_question, await request.json())
     if result["sources"]:
         result["source_titles"] = [notes.get_note(i)["title"] for i in result["sources"] if notes.get_note(i)]
     path = result.get("path")

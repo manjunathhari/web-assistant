@@ -159,6 +159,19 @@ class FakeResponse:
     def json(self):
         return self._payload
 
+    # as a stream (answers are streamed): the whole reply as one line
+    def read(self):
+        return self.text
+
+    def iter_lines(self):
+        yield json.dumps({**self._payload, "done": True})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
 
 def fake_ollama(monkeypatch, replies):
     import httpx
@@ -168,6 +181,7 @@ def fake_ollama(monkeypatch, replies):
         calls.append({"url": url, "json": dict(json), "timeout": timeout, **kw})
         return replies.pop(0)
     monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(httpx, "stream", lambda method, url, json=None, timeout=None, **kw: post(url, json, timeout, **kw))
     return calls
 
 
@@ -180,7 +194,8 @@ def test_local_ollama_chat(fresh_db, monkeypatch):
     c = calls[0]
     assert out["answer"] == "Open 9 to 6."
     assert c["url"] == "http://ollama:11434/api/chat"
-    assert c["json"]["model"] == "qwen3:4b" and c["json"]["think"] is False and c["json"]["stream"] is False
+    assert c["json"]["model"] == "qwen3:4b" and c["json"]["think"] is False and c["json"]["stream"] is True
+    assert c["json"]["options"]["num_predict"] == brain.LOCAL_ANSWER_TOKENS
     assert c["json"]["format"] == brain.ANSWER_SCHEMA
     assert [m["role"] for m in c["json"]["messages"]] == ["system", "user", "assistant", "user"]
     assert c["timeout"] == brain.ANSWER_TIMEOUT and "auth" not in c and "headers" not in c

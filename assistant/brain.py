@@ -14,6 +14,7 @@ import html
 import json
 import math
 import re
+import time
 
 from . import db
 from .secrets_store import redact
@@ -604,8 +605,9 @@ def ask_vertex(s, system, hist, user, schema=ANSWER_SCHEMA):
 # off, and never sends visitor questions off the server.
 LOCAL_MODELS = ["qwen3.5:4b", "qwen3:4b", "qwen3:1.7b", "qwen2.5:3b-instruct"]
 LOCAL_THINKING = ["off", "on", "default"]
-LOCAL_NOTE_CHARS = 1500       # per note; CPU models read about a few hundred words a second
-LOCAL_NOTES_DEFAULT = 4
+LOCAL_NOTE_CHARS = 900        # per note; on this server's CPU a 4B model reads ~50 tokens a second
+LOCAL_NOTES_DEFAULT = 3
+LOCAL_ANSWER_TOKENS = 350     # a spoken answer is ~80 tokens; this stops a model that runs on
 ANSWER_TIMEOUT = 120          # a visitor is waiting
 WRITE_TIMEOUT = 900           # owner-side jobs (summaries, entity graph) may take minutes on a CPU
 
@@ -661,6 +663,14 @@ def partial_answer(text):
         return ""
 
 
+def _complete_json(text):
+    try:
+        json.loads(text)
+        return True
+    except ValueError:
+        return False
+
+
 def _stream_local(base, body, timeout, auth, on_text):
     """Ollama streams the JSON a few characters at a time; on_text gets the answer so far."""
     import httpx
@@ -682,8 +692,8 @@ def _stream_local(base, body, timeout, auth, on_text):
             so_far = partial_answer(text)
             if so_far:
                 on_text(so_far)
-            if piece.get("done"):
-                break
+            if piece.get("done") or (text.rstrip().endswith("}") and _complete_json(text)):
+                break   # closing the stream also stops Ollama writing (some models run on after the JSON)
     return r, text
 
 
@@ -697,12 +707,16 @@ def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA, on_text=None):
     for q, a in hist:
         messages += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
     messages.append({"role": "user", "content": user})
+    answering = schema is ANSWER_SCHEMA
+    if answering and not on_text:
+        on_text = lambda so_far: None   # streamed anyway, so it can be cut off once the JSON is complete
     body = {"model": model, "messages": messages, "stream": False, "format": schema,
-            "options": {"temperature": 0.3, "num_predict": MAX_TOKENS}}
+            "options": {"temperature": 0.3, "num_predict": LOCAL_ANSWER_TOKENS if answering else MAX_TOKENS}}
     thinking = s.get("local_thinking", "off")
     if thinking in ("on", "off"):
         body["think"] = thinking == "on"
-    timeout = ANSWER_TIMEOUT if schema is ANSWER_SCHEMA else WRITE_TIMEOUT
+    timeout = ANSWER_TIMEOUT if answering else WRITE_TIMEOUT
+    started = time.time()
     auth, streamed = _local_auth(s), None
 
     def call():
@@ -735,6 +749,8 @@ def ask_local(s, system, hist, user, schema=ANSWER_SCHEMA, on_text=None):
         except ValueError:
             raise BrainError("The local model server sent something that isn't Ollama's answer. Check the address.")
     text = re.sub(r"(?s)^\s*<think>.*?</think>", "", text)   # a model that thinks out loud anyway
+    print(f"[assistant] local model {model}: {time.time() - started:.1f} s, {len(user)} chars in, "
+          f"{len(text)} chars out", flush=True)
     return parse_json(text)
 
 
