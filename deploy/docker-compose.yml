@@ -27,6 +27,7 @@ services:
     networks:
       - edge
       - voice
+      - ollama   # the local model (Admin > Settings > Local model), reached at http://ollama:11434
 
   # Aria's voice: Kokoro v1.0 through Pipecat, as in JARVIS. Only the app can reach it: it is on
   # an internal network with no published port and no Traefik route.
@@ -49,3 +50,8 @@ networks:
   voice:
     name: web-assistant-voice
     internal: true
+  # The server's own Ollama (Hostinger "ollama" project). Its network must exist before this starts;
+  # if Ollama is removed, delete this network and the line under app's networks.
+  ollama:
+    name: ${OLLAMA_NETWORK:-ollama-s9os_default}
+    external: true

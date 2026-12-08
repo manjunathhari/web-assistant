@@ -118,7 +118,7 @@ OLD_GREETINGS = ["", "How may I help you?", "Hello, I'm Aria. How may I help you
 
 DEFAULT_SETTINGS = {
     "site_url": "",
-    "provider": "anthropic",          # anthropic | openai | gemini | vertex
+    "provider": "anthropic",          # anthropic | openai | gemini | vertex | local
     # Claude (Anthropic API)
     "anthropic_api_key": "",
     "anthropic_model": "claude-opus-5-5",
@@ -139,6 +139,13 @@ DEFAULT_SETTINGS = {
     "vertex_location": "global",
     "vertex_model": "gemini-3.8-flash",
     "vertex_thinking": "low",
+    # A model on the owner's own server through Ollama (for example Qwen)
+    "local_url": "http://ollama:11434",
+    "local_model": "qwen3:4b",
+    "local_user": "",                 # set with local_api_key for basic auth (Ollama behind Traefik)
+    "local_api_key": "",              # password or bearer token; blank when Ollama is on a private network
+    "local_thinking": "off",          # off | on | default (Qwen3 thinking slows answers a lot on a CPU)
+    "local_notes": "4",               # notes sent per answer (each cut to 1500 characters)
     # What visitors hear
     "assistant_name": "Emma",
     "greeting": GREETING,
@@ -168,7 +175,7 @@ DEFAULT_SETTINGS = {
     "entity_graph": "on",             # on | off: after an update the AI reads notes for the entity graph           # length of the topic summaries the AI drafts after an update
     "secret_key": "",
 }
-SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key",
+SECRET_SETTINGS = {"anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "local_api_key",
                    "vertex_service_account", "secret_key"}   # stored encrypted, never sent to a browser
 
 _lock = threading.RLock()

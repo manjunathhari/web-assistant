@@ -147,7 +147,8 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
     <div class="card"><h2>AI connection</h2>
       <div class="row"><div><label for="provider">AI provider the orb uses</label><select id="provider" data-s>
         <option value="anthropic">Claude (Anthropic)</option><option value="openai">OpenAI</option>
-        <option value="gemini">Gemini (Google AI Studio key)</option><option value="vertex">Gemini on Google Cloud (Vertex AI)</option></select></div></div>
+        <option value="gemini">Gemini (Google AI Studio key)</option><option value="vertex">Gemini on Google Cloud (Vertex AI)</option>
+        <option value="local">Local model on this server (Ollama, e.g. Qwen)</option></select></div></div>
       <p class="muted">You can save keys for several providers and switch between them. Keys are encrypted on this server and are never sent back to any browser, including this page. Leave a key box empty to keep the saved key.</p>
 
       <div class="prov" data-p="anthropic"><h3>Claude</h3><div class="row">
@@ -181,6 +182,18 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:13px}pre{backgrou
         <label for="vertex_service_account">Service account JSON key (paste the whole file)</label>
         <textarea id="vertex_service_account" style="min-height:90px" autocomplete="off" spellcheck="false" data-s data-key></textarea>
         <p class="muted">Give the service account only the "Vertex AI User" role.</p></div></div>
+
+      <div class="prov" data-p="local"><h3>Local model (Ollama)</h3><div class="row">
+        <div><label for="local_url">Ollama server address</label><input id="local_url" placeholder="http://ollama:11434" data-s></div>
+        <div><label for="local_model">Model</label><input id="local_model" list="local_models" data-s><datalist id="local_models"></datalist></div>
+        <div><label for="local_thinking">Thinking</label><select id="local_thinking" data-s data-choices="local"></select></div>
+        <div><label for="local_notes">Notes per answer (1 to 12)</label><input id="local_notes" type="number" min="1" max="12" data-s></div>
+      </div><div class="row">
+        <div><label for="local_user">User name (only if Ollama asks for one)</label><input id="local_user" autocomplete="off" data-s></div>
+        <div><label for="local_api_key">Password or API key (optional)</label><input id="local_api_key" type="password" autocomplete="off" data-s data-key></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn ghost" id="localList">List models on the server</button><span class="muted" id="localListResult"></span></div>
+      <p class="muted">No API key and no cost: questions stay on your server. It runs on the server's CPU, so answers are slower than Claude. Keep thinking "off" and notes per answer low (3 to 4) for a voice assistant. A 4B model (qwen3:4b) is a good balance; 1.7B is faster but less careful. Summaries and the entity graph also use this model and may take a long time after an update.</p></div>
 
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px">
         <button class="btn" data-save>Save settings</button>
@@ -299,6 +312,14 @@ function showProvider() {
   document.querySelectorAll(".va").forEach(d => d.classList.toggle("off", d.dataset.a !== $("vertex_auth").value));
 }
 $("provider").onchange = showProvider; $("vertex_auth").onchange = showProvider;
+$("localList").onclick = async () => {
+  $("localListResult").textContent = "Asking the server… (save first if you changed the address)";
+  try {
+    const r = await api("local-models");
+    $("local_models").replaceChildren(...r.models.map(m => el("option", {value: m})));
+    $("localListResult").textContent = r.models.length ? "On the server: " + r.models.join(", ") : "No models yet. Run: ollama pull qwen3:4b";
+  } catch (e) { $("localListResult").textContent = "✗ " + e.message; }
+};
 $("checkConn").onclick = async () => {
   $("connResult").textContent = "Checking… (save first if you changed anything)";
   try {

@@ -367,13 +367,15 @@ async def change_password(request: Request):
 
 
 # ---------------------------------------------------------------- admin: settings
-KEY_FIELDS = ("anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "vertex_service_account")
+KEY_FIELDS = ("anthropic_api_key", "openai_api_key", "gemini_api_key", "vertex_api_key", "vertex_service_account",
+              "local_api_key")
 CHOICE_FIELDS = {
     "provider": set(brain.PROVIDERS),
     "anthropic_effort": set(brain.CLAUDE_EFFORTS),
     "openai_effort": set(brain.OPENAI_EFFORTS),
     "gemini_thinking": set(brain.GEMINI_THINKING),
     "vertex_thinking": set(brain.GEMINI_THINKING),
+    "local_thinking": set(brain.LOCAL_THINKING),
     "vertex_auth": {"api_key", "service_account"},
     "schedule_mode": {"manual", "daily", "weekly"},
     "voice_engine": {"kokoro", "browser"},
@@ -430,6 +432,10 @@ async def save_settings(request: Request):
             raise HTTPException(400, f"Unknown value for {k}.")
         elif k == "voice_speed" and not voice.valid_speed(v):
             raise HTTPException(400, f"Voice speed must be a number from {voice.MIN_SPEED} to {voice.MAX_SPEED}.")
+        elif k == "local_notes" and not (v.isdigit() and 1 <= int(v) <= 12):
+            raise HTTPException(400, "Notes per answer must be a number from 1 to 12.")
+        elif k == "local_url" and v and not v.startswith(("http://", "https://")):
+            raise HTTPException(400, "The local model address must start with http:// or https://")
         elif k == "summary_words":
             v = str(topics.word_limit(v))
         elif len(v) > (6000 if k == "assistant_instructions" else 2000):
@@ -452,9 +458,18 @@ async def clear_key(request: Request):
 
 # ---------------------------------------------------------------- admin: updates
 def ai_ready(s):
-    if s["provider"] == "vertex" and s["vertex_auth"] == "service_account":
-        return bool(s["vertex_service_account"])
-    return bool(s.get(f"{s['provider']}_api_key"))
+    return brain.ready(s)
+
+
+@app.get("/admin/api/local-models")
+async def local_models(request: Request):
+    """The models the local Ollama server has, so the owner can pick one."""
+    require_admin(request)
+    s = db.get_settings()
+    try:
+        return {"models": await run_in_threadpool(brain.local_models, s)}
+    except brain.BrainError as e:
+        raise HTTPException(502, str(brain.redact(e, [s[k] for k in db.SECRET_SETTINGS])))
 
 
 @app.get("/admin/api/status")
@@ -624,7 +639,7 @@ def entities_read(request: Request):
     """Read more notes for the entity graph now (the rest of a first run, without a site update)."""
     require_admin(request)
     if not ai_ready(db.get_settings()):
-        raise HTTPException(400, "Set the AI key in Settings first.")
+        raise HTTPException(400, "Set up the AI connection in Settings first.")
     if updater.is_running() or not entities.start():
         raise HTTPException(409, "Notes are already being read.")
     return {"ok": True}
@@ -664,7 +679,7 @@ def question_dismiss(request: Request, qid: int):
 def topics_draft(request: Request):
     require_admin(request)
     if not ai_ready(db.get_settings()):
-        raise HTTPException(400, "Set the AI key in Settings first.")
+        raise HTTPException(400, "Set up the AI connection in Settings first.")
     if updater.is_running() or not topics.start():
         raise HTTPException(409, "Summaries are already being drafted.")
     return {"ok": True}
@@ -682,7 +697,7 @@ async def topics_ask(request: Request):
     """The owner names a topic and a length; the AI drafts a summary on it for review."""
     require_admin(request)
     if not ai_ready(db.get_settings()):
-        raise HTTPException(400, "Set the AI key in Settings first.")
+        raise HTTPException(400, "Set up the AI connection in Settings first.")
     b = await request.json()
     try:
         tid = await run_in_threadpool(topics.ask, b.get("topic", ""), b.get("words", 0))
